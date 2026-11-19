@@ -111,6 +111,7 @@ export class OnlineSession {
   private readonly lastSent = new Vector3();
   private houndTemplate: PuppetTemplate | null = null;
   private villainTemplate: PuppetTemplate | null = null;
+  private readonly villainTemplates = new Map<string, PuppetTemplate>();
   private pingTimer = 0;
   private readonly restoreRender: Scene['onBeforeRender'];
   private readonly hudRoot: HTMLElement;
@@ -208,6 +209,13 @@ export class OnlineSession {
     void game.villains.then((t) => {
       const variant = t.variants[0];
       if (variant) this.villainTemplate = { model: variant.model, clips: variant.clips, scale: 1, barHeight: balance.enemy.healthBarHeight };
+      for (const v of t.variants) {
+        if (v.kinds) {
+          for (const k of v.kinds) {
+            this.villainTemplates.set(k, { model: v.model, clips: v.clips, scale: 1, barHeight: balance.enemy.healthBarHeight });
+          }
+        }
+      }
     });
     void game.loadHound().then((t) => { this.houndTemplate = { model: t.model, clips: t.clips, scale: 0.48, barHeight: 1.3 }; })
       .catch((error: unknown) => console.error('Hound model failed to load:', error));
@@ -506,7 +514,7 @@ export class OnlineSession {
       seenEnemies.add(v.id);
       let e = this.enemies.get(v.id);
       if (!e) {
-        const template = v.kind === 'hound' ? this.houndTemplate : this.villainTemplate;
+        const template = v.kind === 'hound' ? this.houndTemplate : (this.villainTemplates.get(v.kind) ?? this.villainTemplate);
         if (!template) continue;
         e = new NetEnemy(v, template, this.game.scene, this.hudRoot, this.game.controller.position.y);
         this.enemies.set(v.id, e);

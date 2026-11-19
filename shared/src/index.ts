@@ -12,6 +12,8 @@ export * from './net/index.js';
 export * from './raids/index.js';
 export * from './social/index.js';
 export * from './world/ignis/coordinates.js';
+export * from './world/ignis/ground.js';
+export * from './world/ignis/encounters.js';
 export * from './controls/index.js';
 
 export * from "./sessionGrant.js";

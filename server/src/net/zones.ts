@@ -1,7 +1,13 @@
-import { SINDR_SPAWN } from '@elements/shared';
-import { nationalRegion } from './coordinates.js';
+import {
+  NATIONAL_ENCOUNTERS,
+  SINDR_SPAWN,
+  encounterSpawns,
+  groundHeight,
+  regionFor,
+} from '@elements/shared';
+import { nationalRegion, networkPosition, regionContains } from './coordinates.js';
 
-export type EnemyKind = 'hound' | 'brawler' | 'armed' | 'robber';
+export type EnemyKind = 'hound' | 'brawler' | 'armed' | 'robber' | 'deserter';
 
 export interface EnemySpawn {
   id: string;
@@ -37,6 +43,25 @@ export const ZONES: Record<string, ZoneLayout> = {
 export function layoutFor(zone: string): ZoneLayout {
   const local = Object.hasOwn(ZONES, zone) ? ZONES[zone] : undefined;
   if (local) return local;
-  if (nationalRegion(zone)) return { respawn: { x: 0, z: 0 }, enemies: [] };
+  const region = nationalRegion(zone);
+  if (region) {
+    const enemies: EnemySpawn[] = [];
+    for (const spot of NATIONAL_ENCOUNTERS) {
+      const globalPoint = { x: spot.x, y: groundHeight(spot.x, spot.z), z: spot.z };
+      const localSpot = networkPosition(zone, globalPoint);
+      if (regionContains(region, localSpot) && regionFor(globalPoint).id === zone) {
+        for (const spawn of encounterSpawns(spot)) {
+          const localSpawn = networkPosition(zone, spawn);
+          enemies.push({
+            id: spawn.id,
+            kind: spawn.kind,
+            x: localSpawn.x,
+            z: localSpawn.z,
+          });
+        }
+      }
+    }
+    return { respawn: { x: 0, z: 0 }, enemies };
+  }
   throw new Error('Unknown zone');
 }

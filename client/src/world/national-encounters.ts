@@ -1,44 +1,20 @@
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { Vector3, type WebGLRenderer } from 'three';
-import { LEGACY_SINDR_ORIGIN as ORIGIN } from '../../../shared/src/world/ignis/coordinates.js';
+import {
+  LEGACY_SINDR_ORIGIN as ORIGIN,
+  NATIONAL_ENCOUNTERS,
+  encounterAmbushChance,
+  encounterNotice,
+  type RoadEncounter,
+} from '@elements/shared';
 import { groundHeight, waterHeight } from '../../../shared/src/world/ignis/ground.js';
-import { NATIONAL_ROUTES, routePointAt } from '../../../shared/src/world/ignis/routes.js';
-import { wildPlace } from '../../../shared/src/world/ignis/wild.js';
 import { CombatSpace } from '../attacks/space.js';
 import type { VillainKind } from '../enemy.js';
 import type { Fight } from '../fight.js';
 import { loadHoundTemplate, type HoundTemplate } from '../monsters/hound.js';
 import { loaders } from '../assets/loaders.js';
 
-interface RoadEncounter {
-  id: string;
-  x: number;
-  z: number;
-  heading: number;
-  kind: 'robber' | 'deserter' | 'hounds';
-}
-
-/** Stations are measured along national roads, never along the retired east strip. */
-export const NATIONAL_ENCOUNTERS: readonly RoadEncounter[] = NATIONAL_ROUTES.flatMap(road => {
-  if (road.id !== 'fort' && road.id !== 'ash' && road.id !== 'barrens') return [];
-  const spots: RoadEncounter[] = [];
-  for (let station = 420, index = 0; station < road.length - 240; station += 680, index++) {
-    const p = routePointAt(road, station), ahead = routePointAt(road, station + 8);
-    spots.push({ id: `${road.id}:${index}`, x: p.x, z: p.z,
-      heading: Math.atan2(ahead.x - p.x, ahead.z - p.z),
-      kind: road.id === 'barrens' ? 'hounds' : index % 2 === 0 ? 'robber' : 'deserter' });
-  }
-  // The far Barrens road is the approach into the ruined wild land.
-  if (road.id === 'barrens') {
-    const p = routePointAt(road, road.length - 120), before = routePointAt(road, road.length - 128);
-    spots.push({ id: 'barrens:ruin-approach', x: p.x, z: p.z,
-      heading: Math.atan2(p.x - before.x, p.z - before.z), kind: 'hounds' });
-  }
-  return spots;
-}).concat((() => {
-  const hollow = wildPlace('hollow');
-  return [{ id: 'hollow:camp', x: hollow.x + 6, z: hollow.z + 4, heading: 0, kind: 'robber' as const }];
-})());
+export { NATIONAL_ENCOUNTERS, type RoadEncounter };
 
 export class NationalEncounterManager {
   private readonly visited = new Map<string, number>();
@@ -88,16 +64,15 @@ export class NationalEncounterManager {
       }
       if (spawns.length !== 3) continue;
       this.visited.set(spot.id, this.elapsed);
-      const darkness = Math.max(0, Math.min(1, nightness));
-      const chance = spot.kind === 'hounds' ? 0.4 + darkness * 0.45 : 0.3 + darkness * 0.5;
+      const chance = encounterAmbushChance(spot.kind, nightness);
       if (this.ambush !== 'always' && Math.random() > chance) return;
       if (spot.kind === 'hounds') {
         this.fight.spawnHounds(this.template!, spawns[0]!);
-        this.notice('Ember hounds are stalking the road.');
+        this.notice(encounterNotice(spot.kind));
       } else {
         const kind: VillainKind = spot.kind;
         for (const point of spawns) this.fight.spawnVillain(point, kind);
-        this.notice(kind === 'robber' ? 'Robbers block the road.' : 'Deserters break cover.');
+        this.notice(encounterNotice(spot.kind));
       }
       return;
     }

@@ -139,7 +139,7 @@ export class ServerPlayer implements Attacker {
   setWorn(itemId: string | null): void { this.worn = itemId; }
 
   /** Opens a short window in which the next report may land anywhere (spawn, respawn). */
-  allowWarp(seconds = 3): void { if (!this.region) this.warpWindow = seconds; }
+  allowWarp(seconds = 3): void { this.warpWindow = seconds; }
 
   tick(dt: number, now = Infinity): boolean {
     if (this.warpWindow !== Infinity) this.warpWindow = Math.max(0, this.warpWindow - dt);

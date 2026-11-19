@@ -42,12 +42,12 @@ interface KindTuning {
   attacks: string[];
 }
 
-const villainKind = (kind: 'brawler' | 'armed'): KindTuning => {
+const villainKind = (kind: keyof typeof villain.kinds, maxHealth: number = villain.maxHealth): KindTuning => {
   const k = villain.kinds[kind];
   return {
-    maxHealth: villain.maxHealth,
+    maxHealth,
     radius: balance.controller.radius + 0.08,
-    element: villain.element,
+    element: ('element' in k && typeof k.element === 'string') ? k.element : villain.element,
     notice: 12,
     walk: k.walkSpeed,
     run: k.runSpeed,
@@ -61,6 +61,10 @@ const villainKind = (kind: 'brawler' | 'armed'): KindTuning => {
     attacks: k.attacks,
   };
 };
+
+const deserterTuning = (balance.monsters as Record<string, unknown>)?.outlaws as {
+  deserterBands?: { baseHealth?: number };
+} | undefined;
 
 export const KINDS: Record<EnemyKind, KindTuning> = {
   hound: {
@@ -81,7 +85,8 @@ export const KINDS: Record<EnemyKind, KindTuning> = {
   },
   brawler: villainKind('brawler'),
   armed: villainKind('armed'),
-  robber: { ...villainKind('armed'), maxHealth: 100 },
+  robber: villainKind('robber', 100),
+  deserter: villainKind('deserter', deserterTuning?.deserterBands?.baseHealth ?? 140),
 };
 
 /** How far an enemy follows a player from where it lives before it gives up. */
