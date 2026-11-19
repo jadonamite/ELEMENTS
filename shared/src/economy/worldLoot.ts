@@ -146,6 +146,12 @@ export function deathClaim(killer: Killer, fallenId: string): { ownerId: string;
 /** The owner id an outlaw holds a pile under; nobody can claim it while he lives. */
 export const outlawHolder = (enemyId: string): string => `outlaw:${enemyId}`;
 export const isOutlawHolder = (ownerId: string | null): boolean => ownerId?.startsWith('outlaw:') ?? false;
+/**
+ * The enemy holding a pile, from its holder id. Both forms end in the enemy's own id: outlaw:<zone>/<id> in a
+ * room, outlaw:local/<account>/<id> in a fight the browser runs.
+ */
+export const outlawEnemyId = (ownerId: string | null): string | null =>
+  ownerId && isOutlawHolder(ownerId) ? ownerId.slice(ownerId.lastIndexOf('/') + 1) || null : null;
 /** A pile an outlaw holds is in his hands, not on the ground: nobody sees it or can pick it up until he falls. */
 export const onGround = (pile: { ownerId: string | null }): boolean => !isOutlawHolder(pile.ownerId);
 

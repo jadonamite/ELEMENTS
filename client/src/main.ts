@@ -64,7 +64,7 @@ import { hasGameServer } from './auth/server-api.js';
 import type { OnlineSession } from './net/online.js';
 import { ShrineState } from './shrine-state.js';
 import type { WaypointDropTarget } from './story/waypoint-marker.js';
-import { isOutlawHolder, LEGACY_SINDR_ORIGIN, regionFor, shardCount, shrineTravel, SINDR_SPAWN, toGlobal, TRAVEL_CONFIG } from '../../shared/src/index.js';
+import { LEGACY_SINDR_ORIGIN, outlawEnemyId, regionFor, shardCount, shrineTravel, SINDR_SPAWN, toGlobal, TRAVEL_CONFIG } from '../../shared/src/index.js';
 import type { LootPile } from './economy/api.js';
 import type { NetEnemy } from './net/puppets.js';
 import { isTownMode } from './world-mode.js';
@@ -711,14 +711,18 @@ async function main(): Promise<void> {
   };
   const markDrop = (pile: LootPile, y: number): void => {
     const onExpired = (): void => { activeDropTarget = null; };
-    if (isOutlawHolder(pile.ownerId)) {
-      // Held under outlaw:local/<account>/<enemy id>.
-      const enemyId = pile.ownerId!.replace(/^outlaw:local\/[^/]+\//, '');
-      const robber = fight.enemies.find(e => e.id === enemyId && e.alive);
-      if (!robber) return showDrop(null);
-      const at = robber.controller.position;
+    const enemyId = outlawEnemyId(pile.ownerId);
+    if (enemyId) {
+      // Found each frame: the holder in the room's fight online, else in the browser's own; until this browser
+      // draws him, the spot where he took it.
+      const holder = (): { x: number; y: number; z: number } | null => {
+        const net = onlineSession?.enemies.get(enemyId);
+        if (net && net.view.hp > 0) return net.model.position;
+        return fight.enemies.find(e => e.id === enemyId && e.alive)?.controller.position ?? null;
+      };
       return showDrop({ kind: 'outlaw', pileId: pile.id, title: 'Taken by an outlaw', enemyId,
-        getPosition: () => ({ x: at.x, y: at.y, z: at.z }), expiresAt: pile.expiresAt, onExpired });
+        getPosition: () => { const at = holder(); return at ? { x: at.x, y: at.y, z: at.z } : { x: pile.x, y, z: pile.z }; },
+        expiresAt: pile.expiresAt, onExpired });
     }
     showDrop({ kind: 'drop', pileId: pile.id, title: 'Your goods',
       getPosition: () => ({ x: pile.x, y, z: pile.z }), expiresAt: pile.expiresAt, onExpired });

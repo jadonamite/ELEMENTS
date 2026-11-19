@@ -103,6 +103,8 @@ export class TownEconomy {
   private door: MoneyDoor = httpDoor;
   /** True once the server has told us the purse at least once. */
   private known = false;
+  /** The pile an outlaw took from the hero, while he holds it. */
+  private heldDrop: string | null = null;
 
   constructor(
     scene: Scene,
@@ -406,7 +408,10 @@ export class TownEconomy {
       const pile = (m as { pile: LootPile }).pile;
       this.loot?.add(pile);
       this.events.lootDropped?.(pile.x, pile.z);
+      // The outlaw holding our drop was killed in the room: the same pile now lies where he fell.
+      if (pile.id === this.heldDrop && onGround(pile)) this.ownRelease(pile);
     });
+    room.on('death_drop', (m) => this.ownDeath((m as { pile: LootPile }).pile));
     room.on('loot_gone', (m) => this.loot?.remove((m as { id: string }).id));
     room.on('outfit', (m) => {
       const body = m as { item?: string | null; outfit?: string; armour?: number; error?: string };
@@ -444,7 +449,7 @@ export class TownEconomy {
         for (const p of res.releasedPiles ?? []) {
           this.loot?.add(p);
           this.events.lootDropped?.(p.x, p.z);
-          this.events.dropReleased?.(p);
+          this.ownRelease(p);
         }
       })
       .catch(() => {
@@ -456,18 +461,28 @@ export class TownEconomy {
     if (!this.enabled || this.door.online) return;
     reportDeath(at.x, at.z, this.zone, killer)
       .then((pile) => {
-        if (!pile) return this.refresh();
-        if (onGround(pile)) this.loot?.add(pile);
-        const lost = pile.contents.chroma + Object.values(pile.contents.shards).reduce((a, b) => a + b, 0);
-        if (lost > 0) {
-          this.events.deathDropped?.(pile);
-          this.events.notice(isOutlawHolder(pile.ownerId)
-            ? 'Your killer took what you carried: hunt him down'
-            : 'What you carried lies where you fell');
-        }
+        if (pile) this.ownDeath(pile);
         return this.refresh();
       })
       .catch(() => undefined);
+  }
+
+  /** The hero's death drop, from the death API offline or the room online: on the ground, or in an outlaw's hands. */
+  private ownDeath(pile: LootPile): void {
+    if (onGround(pile)) this.loot?.add(pile);
+    else this.heldDrop = pile.id;
+    const lost = pile.contents.chroma + Object.values(pile.contents.shards).reduce((a, b) => a + b, 0);
+    if (lost <= 0) return;
+    this.events.deathDropped?.(pile);
+    this.events.notice(isOutlawHolder(pile.ownerId)
+      ? 'Your killer took what you carried: hunt him down'
+      : 'What you carried lies where you fell');
+  }
+
+  /** The outlaw holding the hero's drop fell: it lies where he died. */
+  private ownRelease(pile: LootPile): void {
+    if (this.heldDrop === pile.id) this.heldDrop = null;
+    this.events.dropReleased?.(pile);
   }
 
   /** A guard saw the player brawl. The server records the flag; we show what it says. */

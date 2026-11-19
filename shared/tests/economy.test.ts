@@ -46,6 +46,7 @@ import {
   deathClaim,
   outlawHolder,
   isOutlawHolder,
+  outlawEnemyId,
   createEmptyShards,
   DROPS_CONFIG,
   DEATH_CONFIG,
@@ -846,4 +847,11 @@ test('Death claim: a player killer holds the drop, an outlaw carries it, no kill
   const byNone = deathClaim({ kind: 'none' }, 'acc_f');
   assert.equal(byNone.ownerId, 'acc_f');
   assert.equal(byNone.ownerSeconds, byNone.expireMinutes * 60);
+});
+
+test('Outlaw holder: the enemy is read the same from a room key and a browser fight key', () => {
+  assert.equal(outlawEnemyId(outlawHolder('ignis:region:0:0:-1/gang_3_m2')), 'gang_3_m2');
+  assert.equal(outlawEnemyId(outlawHolder('local/acc_f/robber_7')), 'robber_7');
+  assert.equal(outlawEnemyId('acc_f'), null, 'a player owner is no outlaw');
+  assert.equal(outlawEnemyId(null), null);
 });

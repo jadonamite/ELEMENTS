@@ -284,8 +284,9 @@ export class OnlineSession {
       const position = this.fromNetwork({ x: p.x, y: 0, z: p.z });
       return { ...p, x: position.x, z: position.z };
     };
-    if (type === 'loot' && Array.isArray(body.piles)) return { ...body, piles: body.piles.map(pile) };
-    if (type === 'loot_new') return { ...body, pile: pile(body.pile) };
+    // Any message carrying piles (the zone's list, a new pile, the player's own death drop) gets scene positions.
+    if (Array.isArray(body.piles)) return { ...body, piles: body.piles.map(pile) };
+    if (body.pile && typeof body.pile === 'object') return { ...body, pile: pile(body.pile) };
     return raw;
   }
 

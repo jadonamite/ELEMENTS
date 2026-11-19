@@ -150,9 +150,11 @@ export class ZoneEconomy {
     if (!p) return [];
     const pile = dropForDeath(p.accountId, this.world.zone, p.x, p.z, killerFor(this.world.zone, by), this.db);
     if (!pile) return [];
-    if (!onGround(pile)) return this.purse(id);
+    // The fallen player alone is told the drop is theirs, held or on the ground, as the death API answers offline.
+    const own: EconEvent = { to: id, type: 'death_drop', body: { pile: this.pileView(pile) } };
+    if (!onGround(pile)) return [own, ...this.purse(id)];
     this.piles.set(pile.id, pile);
-    return [{ type: 'loot_new', body: { pile: this.pileView(pile) } }, ...this.purse(id)];
+    return [{ type: 'loot_new', body: { pile: this.pileView(pile) } }, own, ...this.purse(id)];
   }
 
   /** "Pick up pile N": checked against where the room has the player. */
