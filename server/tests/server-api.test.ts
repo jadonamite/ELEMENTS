@@ -578,6 +578,36 @@ test('HTTP API: offline player killed by an outlaw has loot held under local key
     assert.equal(released.x, 105);
     assert.equal(released.z, 205);
 
+    // Production trusts no browser kill for new loot, but the kill still gives back the caller's own held drop,
+    // and nobody else's.
+    const env = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    try {
+      db.prepare(`INSERT INTO ledger_entries (id, sender, receiver, amount, reason, timestamp) VALUES (?, 'treasury', ?, 60, 'grant', ?)`).run('t-prod', accountId, Date.now());
+      const died = await fetch(`${ts.baseUrl}/api/economy/death`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer fallen_token' },
+        body: JSON.stringify({ x: 100, z: 200, zone: 'sindr', killer: { id: 'robber_7', kind: 'robber' } }),
+      });
+      const held = ((await died.json()) as { pile: { id: string } }).pile;
+      const other = db.prepare(`SELECT COUNT(*) AS n FROM loot_piles`).get() as { n: number };
+      const kill = await fetch(`${ts.baseUrl}/api/economy/loot/fight`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer fallen_token' },
+        body: JSON.stringify({ kind: 'robber', x: 110, z: 210, zone: 'sindr', enemyId: 'robber_7' }),
+      });
+      assert.equal(kill.status, 200);
+      const body = (await kill.json()) as { pile: unknown; releasedPiles: Array<{ id: string; ownerId: string; x: number }> };
+      assert.equal(body.pile, null, 'no new loot from a browser kill in production');
+      assert.deepEqual(body.releasedPiles.map(p => [p.id, p.ownerId, p.x]), [[held.id, accountId, 110]]);
+      assert.equal((db.prepare(`SELECT COUNT(*) AS n FROM loot_piles`).get() as { n: number }).n, other.n, 'no pile created');
+      const none = await fetch(`${ts.baseUrl}/api/economy/loot/fight`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer fallen_token' },
+        body: JSON.stringify({ kind: 'robber', x: 110, z: 210, zone: 'sindr', enemyId: 'robber_8' }),
+      });
+      assert.deepEqual(((await none.json()) as { releasedPiles: unknown[] }).releasedPiles, [], 'a robber holding nothing of ours gives nothing');
+    } finally {
+      process.env.NODE_ENV = env;
+    }
+
     // A beast, or an outlaw the browser cannot name, leaves the drop to the fallen alone.
     for (const killer of [{ kind: 'bull' }, { kind: 'hound' }, { kind: 'robber' }]) {
       db.prepare(`INSERT INTO ledger_entries (id, sender, receiver, amount, reason, timestamp) VALUES (?, 'treasury', ?, 40, 'grant', ?)`).run(`t-${killer.kind}`, accountId, Date.now());
