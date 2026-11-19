@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Scene, Vector3 } from 'three';
 import { WorldLoot } from '../src/economy/world-loot.ts';
+import { EconomyError } from '../src/economy/api.ts';
 
 const pile = (id, chroma = 60, shards = { IGNIS: 3 }) => ({ id, x: 10, z: 0, contents: { chroma, shards, materials: {} } });
 
@@ -101,5 +102,25 @@ test('WorldLoot: a fallen hero lying on their own drop picks nothing up; standin
   loot.update(0.1, new Vector3(8, 0, 0), true);
   await new Promise((r) => setTimeout(r, 10));
   assert.deepEqual(claims, ['death-drop']);
+  loot.dispose();
+});
+
+test('WorldLoot: a pickup the server refuses keeps the pile and says why', async () => {
+  const scene = new Scene();
+  const said = [];
+  let satchel = 0;
+  const loot = new WorldLoot(scene, { castRay: () => null }, 'sindr', {
+    picked(text) { said.push(text); },
+    satchelChanged() { satchel++; },
+    async claim() { throw new EconomyError('Sign in to keep what you find', 400); },
+  });
+  loot.pollServer = false;
+  loot.add({ id: 'refused', x: 2, z: 2, contents: { chroma: 50, shards: {}, materials: {} }, nation: 'IGNIS' });
+  loot.update(0.1, new Vector3(2, 0, 2), true);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(said, ['Sign in to keep what you find']);
+  assert.equal(satchel, 0, 'nothing reached the satchel');
+  assert.ok(loot.getPile('refused'), 'the pile is still there');
+  assert.equal(loot.getPileState('refused').claimDone, false);
   loot.dispose();
 });

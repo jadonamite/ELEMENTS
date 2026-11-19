@@ -4,7 +4,6 @@ import type { ContextOffer } from '../ui/context-action.js';
 import {
   claimStartingPurse,
   economyAvailable,
-  EconomyError,
   fetchBalance,
   fetchSatchel,
   fetchOpenBounties,
@@ -119,30 +118,11 @@ export class TownEconomy {
     this.loot = new WorldLoot(scene, world, zone, {
       picked: (text) => events.notice(text),
       satchelChanged: () => void this.refresh(),
+      // A refusal reaches WorldLoot, which shows the server's reason and keeps the pile: nothing is taken that the server kept.
       claim: async (pileId, x, z) => {
-        try {
-          const res = await this.door.claim(pileId, x, z);
-          this.events.lootClaimed?.(pileId);
-          return res;
-        } catch (err) {
-          if (err instanceof EconomyError && (err.status === 403 || /reserved for fight victor/.test(err.message))) {
-            throw err;
-          }
-          const pile = this.loot?.getPile(pileId);
-          if (pile) {
-            this.coin += pile.contents.chroma;
-            for (const [k, v] of Object.entries(pile.contents.shards ?? {})) {
-              this.items[`shard_${k.toLowerCase()}`] = (this.items[`shard_${k.toLowerCase()}`] ?? 0) + v;
-            }
-            for (const [k, v] of Object.entries(pile.contents.materials ?? {})) {
-              this.items[k] = (this.items[k] ?? 0) + v;
-            }
-            this.known = true;
-            this.events.lootClaimed?.(pileId);
-            return pile.contents;
-          }
-          throw err;
-        }
+        const res = await this.door.claim(pileId, x, z);
+        this.events.lootClaimed?.(pileId);
+        return res;
       },
     });
     this.shop = new ShopWindow({
