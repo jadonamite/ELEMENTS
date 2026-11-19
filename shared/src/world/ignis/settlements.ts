@@ -1,6 +1,8 @@
 import { IGNIS } from './coordinates.js';
 import { LAKE, shapedLand } from './land-form.js';
 import { CINDERPIT_CONTENT_REACH } from './rock-sites.js';
+import type { BuildingKind, BuildingSite } from './building-sites.js';
+import { planFor } from './settlement-sites.js';
 
 export const SETTLEMENTS = [
   // Map pins. Sindr and Cinderpit are surveyed pads; the other heights are nominal and each precinct takes its
@@ -14,13 +16,29 @@ export const SETTLEMENTS = [
   { name: 'Salt Quay', x: 14350, z: 15000, height: 8, radius: 80 },
   { name: 'March station', x: 8400, z: 14500, height: 210, radius: 100 },
 ] as const;
-export interface SettlementHouse { x: number; z: number; yaw: number; w: number; d: number }
+
+/** A dwelling as the settlement builder consumes it: an offset from the precinct centre, facing its lane. */
+export interface SettlementHouse {
+  x: number; z: number; yaw: number; w: number; d: number;
+  /** Set when the precinct's authored plan owns the building: its kind, storeys, kit variant and door. */
+  kind?: BuildingKind;
+  floors?: 1 | 2;
+  variant?: number;
+  door?: number;
+  /** The site id in `SETTLEMENT_SITES`, for the client to pass to `checkBuildingSite`. */
+  site?: string;
+}
 export interface SettlementPrecinct {
   id: string; name: string; x: number; z: number; height: number;
   radius: number; shoulder: number; houses: readonly SettlementHouse[];
   anchor: { readonly x: number; readonly z: number };
   contentReach: number;
   industry: 'mine' | 'forestry' | 'fishing' | 'farming' | 'port' | 'station' | 'fort';
+  /**
+   * Every building of an authored plan (dwellings, shops, works and landmarks), in nation-global metres.
+   * Empty for the settlements whose houses are still the shared count. Terrace village and Pinewatch are planned.
+   */
+  sites: readonly BuildingSite[];
 }
 
 /** Building offsets are metres from the dry precinct centre; fronts open toward the central lane. */
@@ -32,25 +50,41 @@ function homes(count: number): SettlementHouse[] {
     w: 10, d: 9,
   }));
 }
+
 function precinct(name: typeof SETTLEMENTS[number]['name'], industry: SettlementPrecinct['industry'], count: number, dx = 0, dz = 0, water?: number): SettlementPrecinct {
   const anchor = SETTLEMENTS.find(p => p.name === name)!, x = anchor.x + dx, z = anchor.z + dz;
+  const plan = planFor(name);
   const radius = Math.max(anchor.radius, industry === 'fort' ? 150 : 110);
-  // The floor is the average land under the precinct, so cut and fill balance; the bank widens with the height it has to take up.
-  let height: number = anchor.height, shoulder = 70;
+  // The floor is the average land under the precinct, so cut and fill balance; the bank widens with the height
+  // it has to take up. An authored plan states its own floor, taken the same way and checked by a test.
+  let height: number = plan ? plan.floor : anchor.height, shoulder = 70;
   if (name !== 'Cinderpit') {
-    let sum = shapedLand(x, z).height, lean = 0;
-    for (let i = 0; i < 12; i++) sum += shapedLand(x + Math.cos(i * Math.PI / 6) * radius * 0.6, z + Math.sin(i * Math.PI / 6) * radius * 0.6).height;
-    // A waterside floor stands just above its water so landings and quays meet it.
-    height = water === undefined ? Math.max(3, Math.round(sum / 13)) : water + 1.5;
+    let sum = 0, lean = 0;
+    if (!plan) {
+      sum = shapedLand(x, z).height;
+      for (let i = 0; i < 12; i++) sum += shapedLand(x + Math.cos(i * Math.PI / 6) * radius * 0.6, z + Math.sin(i * Math.PI / 6) * radius * 0.6).height;
+      // A waterside floor stands just above its water so landings and quays meet it.
+      height = water === undefined ? Math.max(3, Math.round(sum / 13)) : water + 1.5;
+    }
     for (let i = 0; i < 12; i++) lean = Math.max(lean, Math.abs(shapedLand(x + Math.cos(i * Math.PI / 6) * radius, z + Math.sin(i * Math.PI / 6) * radius).height - height));
     shoulder = Math.min(300, Math.max(70, lean * 3));
   }
   return { ...anchor, anchor: { x: anchor.x, z: anchor.z }, x, z, height,
     id: `ignis:settlement:${name.toLowerCase().replaceAll(' ', '-')}`, radius, shoulder,
-    contentReach: name === 'Cinderpit' ? CINDERPIT_CONTENT_REACH
+    contentReach: plan ? plan.reach
+      : name === 'Cinderpit' ? CINDERPIT_CONTENT_REACH
       : industry === 'fishing' ? 160 : industry === 'fort' ? 150 : industry === 'port' ? 290 : 110,
-    // Cinderpit's eight plain houses are replaced by the rim rock houses, which the rock-house group owns.
-    industry, houses: name === 'Cinderpit' ? [] : homes(count) };
+    // Cinderpit's eight plain houses are replaced by the rim rock houses, which the rock-house group owns;
+    // a planned precinct's houses are its authored dwelling sites, in the plan's own frame.
+    industry,
+    sites: plan ? plan.sites : [],
+    houses: plan ? plan.sites
+      .filter(site => site.kind === 'house' || site.kind === 'shop')
+      .map(site => ({
+        x: site.x - x, z: site.z - z, yaw: site.yaw, w: site.w, d: site.d,
+        kind: site.kind, floors: site.floors, variant: site.variant, door: site.door, site: site.id,
+      }))
+      : name === 'Cinderpit' ? [] : homes(count) };
 }
 export const SETTLEMENT_PRECINCTS: readonly SettlementPrecinct[] = [
   precinct('Cinderpit', 'mine', 8), precinct('Pinewatch', 'forestry', 6),
