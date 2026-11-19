@@ -1,6 +1,7 @@
 import './home-menu.css';
 import type { Controls } from '../controls/index.js';
 import { globalMapMarkup, bindGlobalMap } from './global-map.js';
+import type { LandImage } from '../world/land-map.js';
 import { abilitiesMarkup, bindAbilities } from './abilities-screen.js';
 import type { ShrineState } from '../shrine-state.js';
 import type { WaypointDropTarget } from '../story/waypoint-marker.js';
@@ -12,6 +13,8 @@ export interface HomeMenuOptions {
   onOpenCreator: () => void;
   shrineState?: ShrineState | undefined;
   getPlayerPosition?: (() => { x: number; y: number; z: number }) | undefined;
+  getPlayerFacing?: (() => number) | undefined;
+  getLandImage?: (() => LandImage | null) | undefined;
   getDropTarget?: (() => WaypointDropTarget | null) | undefined;
   travel?: ((shrineId: string) => void | string | Promise<void | string>) | undefined;
   onNotice?: ((text: string) => void) | undefined;
@@ -193,6 +196,8 @@ export class HomeMenu {
       navigateToSindr: () => this.navigate({ town: '' }, ['arena']),
       shrineState: options.shrineState,
       getPlayerPosition: options.getPlayerPosition,
+      getPlayerFacing: options.getPlayerFacing,
+      getLandImage: options.getLandImage,
       getDropTarget: options.getDropTarget,
       travel: options.travel,
       onNotice: options.onNotice,
