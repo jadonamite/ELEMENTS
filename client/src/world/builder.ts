@@ -177,7 +177,13 @@ export const SHADOW_CASTERS = new Set<Bucket>([
   'indigo_cloth',
 ]);
 
+/** A piece as placed: its box in its own frame and that frame in the world. */
+export interface PlannedPiece { bucket: Bucket; matrix: Matrix4; min: Vector3; max: Vector3 }
+
 export class WorldBuilder {
+  /** A planning builder records where every piece goes and makes no geometry (far versions are built from this). */
+  readonly plan: boolean;
+  readonly pieces: PlannedPiece[] = [];
   /** Pieces by material and ground cell. */
   private readonly buckets = new Map<string, { bucket: Bucket; list: BufferGeometry[] }>();
   readonly colliders: Collider[] = [];
@@ -201,13 +207,21 @@ export class WorldBuilder {
   private frame = new Matrix4();
   readonly low: boolean;
 
-  constructor(options?: { low?: boolean }) {
+  constructor(options?: { low?: boolean; plan?: boolean }) {
+    this.plan = options?.plan ?? false;
     this.low = options?.low ?? (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('fxQuality') === 'low');
   }
 
   /** Adds a piece in the current frame. Local UVs keep a box face's own 0..1 range scaled by size/tile. */
   add(bucket: Bucket, geometry: BufferGeometry, local: Matrix4, localUv?: { u: number; v: number }): void {
     if (this.low && (bucket === 'wet' || bucket === 'ao' || bucket === 'dirt_verge')) return;
+    if (this.plan) {
+      if (!geometry.boundingBox) geometry.computeBoundingBox();
+      const box = geometry.boundingBox!;
+      this.pieces.push({ bucket, matrix: new Matrix4().multiplyMatrices(this.frame, local), min: box.min.clone(), max: box.max.clone() });
+      geometry.dispose();
+      return;
+    }
     const b = !GLOWS.includes(bucket as Glow)
       ? resolveSurface(bucket as Surface, this.low)
       : bucket;

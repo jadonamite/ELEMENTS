@@ -56,7 +56,8 @@ import { SettlementStream } from './settlements.js';
 import { NationalQuarryStream } from './national-quarry.js';
 import { NationalWaterworksStream } from './national-waterworks.js';
 import { nationalRoadChunks, nationalRoadMesh } from './national-roads.js';
-import { mineRoadMesh, nationalView, terrainAir, type NationalView } from './national-view.js';
+import { mineRoadMesh, nationalView, terrainAir } from './national-view.js';
+import { farSettlements } from './far-settlements.js';
 import { createLandMap } from './land-map.js';
 import { MINE_LENGTH, MINE_MAX_GRADE, minePointAt, VOLCANO, waterHeight } from '../../../shared/src/world/ignis/ground.js';
 import { LEGACY_SINDR_ORIGIN as ORIGIN } from '../../../shared/src/world/ignis/coordinates.js';
@@ -97,8 +98,6 @@ export interface Zone {
   sounds: { market: readonly Vector3[]; forge: readonly Vector3[] };
   /** What the ground is made of under feet at a spot; open land outside the town is ash and cinder. */
   surfaceAt(x: number, y: number, z: number): Surface;
-  /** Far terrain silhouette, crater, lake, sea and far settlements. */
-  national: NationalView;
   /** Inhabited precincts streamed along the road network. */
   settlements: SettlementStream;
   /** The point the shadows and the nearest lights follow, usually the hero. */
@@ -233,9 +232,7 @@ export async function createZone(canvas: HTMLCanvasElement): Promise<Zone> {
     x0: Math.min(...built.areas.map(a => a.bounds.x0)), x1: Math.max(...built.areas.map(a => a.bounds.x1)),
     z0: Math.min(...built.areas.map(a => a.bounds.z0)), z1: Math.max(...built.areas.map(a => a.bounds.z1)),
   });
-  const farDebug = params.has('farDebug');
-  const farEnabled = !params.has('noFar') && params.get('far') !== '0';
-  const national = nationalView(ground, terrainMat, low, fog, farDebug, farEnabled);
+  const national = nationalView(ground, terrainMat, low, fog);
   scene.add(national.group);
   const residentCells = [stream.near.cells, stream.mid.cells];
   const roadMaterial = terrainAir(lib.get('packed_dirt_road'), fog);
@@ -306,29 +303,7 @@ export async function createZone(canvas: HTMLCanvasElement): Promise<Zone> {
     volcano: { x: VOLCANO.x - ORIGIN.x, y: VOLCANO.height - ORIGIN.y, z: VOLCANO.z - ORIGIN.z },
   };
   // Debug only: the frame is built from these three layers, so a review can show and hide each one.
-  if (debug || farDebug) {
-    Object.assign(win.elements!, {
-      map,
-      national,
-      setFarEnabled: (v: boolean) => national.setFarEnabled(v),
-      layers: { town: scene, far: national.group, near: stream.near.batch, mid: stream.mid.batch },
-    });
-    Object.defineProperty(win.elements!, 'farStats', {
-      get() {
-        const r = renderer.info.render;
-        return {
-          totalMasses: national.farStats.totalMasses,
-          visibleWalls: national.farStats.visibleWalls,
-          visibleRoofs: national.farStats.visibleRoofs,
-          farEnabled: national.farStats.farEnabled,
-          debug: national.farStats.debug,
-          calls: r.calls,
-          triangles: r.triangles,
-        };
-      },
-      configurable: true,
-    });
-  }
+  if (debug) Object.assign(win.elements!, { map, layers: { town: scene, far: national.group, near: stream.near.batch, mid: stream.mid.batch } });
   if (debug) Object.assign(map, { nationalForest, cover, landAir });
 
   // The town.
@@ -349,6 +324,10 @@ export async function createZone(canvas: HTMLCanvasElement): Promise<Zone> {
   const placeProps = propKit(renderer, low, lib.get('blackened_rusted_iron'));
   const settlements = new SettlementStream(world, bucket => glows[bucket] ?? lib.get(bucket as Surface), low, pool, placeProps);
   scene.add(settlements.group);
+  // Every streamed settlement seen from afar, built from the same plan as its near build.
+  const far = farSettlements(settlements.plans(), fog, low, params.has('farDebug'));
+  scene.add(far.group);
+  if (debug) Object.assign(win.elements!, { far });
   settlements.update(stream.near.cells);
   if (debug) Object.assign(map, { settlements });
   const quarry = new NationalQuarryStream({ world, material: bucket => glows[bucket] ?? lib.get(bucket as Surface), low, origin: ORIGIN, height: ground });
@@ -414,7 +393,7 @@ export async function createZone(canvas: HTMLCanvasElement): Promise<Zone> {
 
   return {
     scene, camera, renderer, clock, ready, posts: builder.posts, browse: builder.browse,
-    national, settlements,
+    settlements,
     surfaceAt: (x, y, z) => waterworks.surfaceAt(x, y, z) ?? quarry.surfaceAt(x, y, z) ?? settlements.surfaceAt(x, y, z) ?? builder.treads.at(x, y, z) ?? 'ash_cinder_ground',
     sounds: {
       market: [...builder.browse, ...builder.posts.filter(post => post.kind === 'keeper')].map(spot => new Vector3(spot.x, spot.y, spot.z)),
@@ -459,13 +438,18 @@ export async function createZone(canvas: HTMLCanvasElement): Promise<Zone> {
       pool.update(focus, worldTime.value, camera);
       // Debug only: a fixed photographer's camera for comparison shots (window.elementsShotCam = [px, py, pz, tx, ty, tz]).
       const shot = debug ? (window as unknown as { elementsShotCam?: number[] }).elementsShotCam : undefined;
-      if (shot && shot.length === 6) { camera.position.set(shot[0]!, shot[1]!, shot[2]!); camera.lookAt(shot[3]!, shot[4]!, shot[5]!); }
-      camera.updateMatrixWorld(); national.update(camera, residentCells, (id) => settlements.isLoaded(id)); settlements.updateCamera(camera);
+      if (shot && shot.length === 6) {
+        // Straight-down shots need an up that is not the view direction.
+        camera.up.set(0, 1, 0);
+        if (Math.hypot(shot[3]! - shot[0]!, shot[5]! - shot[2]!) < 1) camera.up.set(0, 0, -1);
+        camera.position.set(shot[0]!, shot[1]!, shot[2]!); camera.lookAt(shot[3]!, shot[4]!, shot[5]!);
+      }
+      camera.updateMatrixWorld(); national.update(camera, residentCells); far.update(id => settlements.isLoaded(id)); settlements.updateCamera(camera);
       national.sky.position.copy(camera.position);
       composer.render();
     },
     dispose() {
-      settlements.dispose();
+      settlements.dispose(); far.dispose();
       quarry.dispose();
       waterworks.dispose();
       for (const mesh of residentRoads.values()) mesh.geometry.dispose();

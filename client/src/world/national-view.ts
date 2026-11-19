@@ -1,30 +1,9 @@
-import { BatchedMesh, BoxGeometry, BufferAttribute, BufferGeometry, CircleGeometry, FogExp2, Frustum, Group, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, Points, PointsMaterial, Quaternion, Sphere, Vector3, Vector4, type Material, type Camera } from 'three';
+import { BatchedMesh, BufferAttribute, BufferGeometry, CircleGeometry, FogExp2, Frustum, Group, Matrix4, Mesh, MeshStandardMaterial, PlaneGeometry, Sphere, Vector3, Vector4, type Material, type Camera } from 'three';
 import { CRATER, landCell, RIVER, riverAt, LAKE, MINE_LENGTH, minePointAt } from '../../../shared/src/world/ignis/ground.js';
-import { LEGACY_SINDR_ORIGIN as O, type Point3 } from '../../../shared/src/world/ignis/coordinates.js';
-import { FAR_SETTLEMENTS } from '../../../shared/src/world/ignis/far-settlements.js';
+import { LEGACY_SINDR_ORIGIN as O } from '../../../shared/src/world/ignis/coordinates.js';
 import { tileGeometry } from './terrain-stream.js';
-import { createSmoke, nightness } from './effects.js';
+import { createSmoke } from './effects.js';
 import { createSky, type Field } from './landscape.js';
-
-function createRoofPrismGeometry(): BufferGeometry {
-  const g = new BufferGeometry();
-  const pos = [
-    // South slope (+z)
-    -0.5, 0, 0.5,   0.5, 0, 0.5,   0.5, 1, 0,
-    -0.5, 0, 0.5,   0.5, 1, 0,    -0.5, 1, 0,
-    // North slope (-z)
-    0.5, 0, -0.5,  -0.5, 0, -0.5, -0.5, 1, 0,
-    0.5, 0, -0.5,  -0.5, 1, 0,    0.5, 1, 0,
-    // West gable (-x)
-    -0.5, 0, -0.5, -0.5, 0, 0.5,  -0.5, 1, 0,
-    // East gable (+x)
-    0.5, 0, 0.5,   0.5, 0, -0.5,  0.5, 1, 0,
-  ];
-  g.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
-  g.computeVertexNormals();
-  g.computeBoundingSphere();
-  return g;
-}
 
 /** Terrain uses its own light aerial perspective, shared across the near/far handover. */
 export function terrainAir(material: MeshStandardMaterial, fog: FogExp2): MeshStandardMaterial {
@@ -66,15 +45,7 @@ export interface NationalView {
   group: Group; sky: Mesh; ready: Promise<void>; tiles: number; visible: number;
   /** Draw objects and triangles the national view submitted for the last update. */
   stats: { calls: number; triangles: number };
-  farStats: {
-    totalMasses: number;
-    visibleWalls: number;
-    visibleRoofs: number;
-    farEnabled: boolean;
-    debug: boolean;
-  };
-  setFarEnabled(enabled: boolean): void;
-  update(camera: Camera, resident?: readonly ReadonlyMap<string, { ix: number; iz: number }>[], isSettlementLoaded?: (id: string) => boolean): void; dispose(): void;
+  update(camera: Camera, resident?: readonly ReadonlyMap<string, { ix: number; iz: number }>[]): void; dispose(): void;
 }
 /**
  * The national silhouette is actual field geometry, using the same global samples as near collision. It lives in the
@@ -82,14 +53,7 @@ export interface NationalView {
  * buffer and hide each other by distance alone. Far tiles are discarded inside resident cells so the two meshes of
  * the same ground never overlap.
  */
-export function nationalView(
-  height: (x: number, z: number) => number,
-  material: Material,
-  low: boolean,
-  fog: FogExp2,
-  farDebug = false,
-  farEnabled = true,
-): NationalView {
+export function nationalView(height: (x: number, z: number) => number, material: Material, low: boolean, fog: FogExp2): NationalView {
   const farMaterial = material.clone() as MeshStandardMaterial, reserved = Array.from({ length: 33 }, () => new Vector4());
   // Cloning a Material does not retain its shader callbacks.
   farMaterial.onBeforeCompile = material.onBeforeCompile;
@@ -145,119 +109,9 @@ export function nationalView(
     { rise: 420, drift: [200, 70], size: [45, 180], speed: 0.018, opacity: 0.45, color: 0x403b38, lit: 0x403b38 });
   plume.frustumCulled = false; plume.name = 'volcano-plume'; group.add(plume);
   const plumeMat = plume.material as Material;
-
-  // Far settlements: walls and roofs as BatchedMesh, lights as Points, smoke via createSmoke
-  // In debug mode (?farDebug): bright magenta, unshaded, ignoring fog
-  const wallMat = farDebug
-    ? new MeshBasicMaterial({ color: 0xff00ff, fog: false })
-    : terrainAir(new MeshStandardMaterial({ color: 0xe6e1d8, roughness: 0.65 }), fog);
-  wallMat.name = 'far-settlement-walls';
-  const roofMat = farDebug
-    ? new MeshBasicMaterial({ color: 0xff00ff, fog: false })
-    : terrainAir(new MeshStandardMaterial({ color: 0x24201e, roughness: 0.85 }), fog);
-  roofMat.name = 'far-settlement-roofs';
-
-  const totalMasses = FAR_SETTLEMENTS.reduce((sum, s) => sum + s.masses.length, 0);
-  const wallBatch = new BatchedMesh(totalMasses, totalMasses * 24, totalMasses * 36, wallMat);
-  wallBatch.name = 'far-settlement-walls-batch';
-  wallBatch.frustumCulled = false;
-  wallBatch.perObjectFrustumCulled = false;
-  wallBatch.sortObjects = false;
-  group.add(wallBatch);
-
-  const roofBatch = new BatchedMesh(totalMasses, totalMasses * 18, totalMasses * 18, roofMat);
-  roofBatch.name = 'far-settlement-roofs-batch';
-  roofBatch.frustumCulled = false;
-  roofBatch.perObjectFrustumCulled = false;
-  roofBatch.sortObjects = false;
-  group.add(roofBatch);
-
-  const unitWallGeom = new BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
-  const wallGeomId = wallBatch.addGeometry(unitWallGeom);
-  unitWallGeom.dispose();
-
-  const unitRoofGeom = createRoofPrismGeometry();
-  const roofGeomId = roofBatch.addGeometry(unitRoofGeom);
-  unitRoofGeom.dispose();
-
-  const settlementInstances = new Map<string, { walls: number[]; roofs: number[] }>();
-  const allLightPoints: Array<{ sId: string; pos: Point3 }> = [];
-  const settlementSmoke = new Map<string, Mesh>();
-
-  for (const s of FAR_SETTLEMENTS) {
-    const sWalls: number[] = [];
-    const sRoofs: number[] = [];
-    for (const m of s.masses) {
-      const pos = new Vector3(m.x - O.x, m.y - O.y, m.z - O.z);
-      const rot = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), m.yaw);
-      const scale = new Vector3(m.w, m.h, m.d);
-      const wallMatrix = new Matrix4().compose(pos, rot, scale);
-      const wInst = wallBatch.addInstance(wallGeomId);
-      wallBatch.setMatrixAt(wInst, wallMatrix);
-      sWalls.push(wInst);
-
-      if (m.roof > 0) {
-        const roofPos = new Vector3(0, m.h, 0).applyQuaternion(rot).add(pos);
-        const roofScale = new Vector3(m.w, m.roof, m.d);
-        const roofMatrix = new Matrix4().compose(roofPos, rot, roofScale);
-        const rInst = roofBatch.addInstance(roofGeomId);
-        roofBatch.setMatrixAt(rInst, roofMatrix);
-        sRoofs.push(rInst);
-      }
-    }
-    settlementInstances.set(s.id, { walls: sWalls, roofs: sRoofs });
-
-    for (const pt of s.lights) {
-      allLightPoints.push({ sId: s.id, pos: pt });
-    }
-
-    if (s.smoke.length > 0) {
-      const sources = s.smoke.map(p => new Vector3(p.x - O.x, p.y - O.y, p.z - O.z));
-      const smokeMesh = createSmoke(sources, 4, {
-        rise: 65,
-        drift: [15, 5],
-        size: [6, 26],
-        speed: 0.03,
-        opacity: 0.55,
-        color: 0x3d3936,
-        lit: 0x6a3820,
-      });
-      smokeMesh.name = `far-smoke:${s.id}`;
-      smokeMesh.frustumCulled = false;
-      group.add(smokeMesh);
-      settlementSmoke.set(s.id, smokeMesh);
-    }
-  }
-
-  const lightPositions = new Float32Array(allLightPoints.length * 3);
-  const originalLightY = new Float32Array(allLightPoints.length);
-  allLightPoints.forEach((item, i) => {
-    lightPositions[i * 3] = item.pos.x - O.x;
-    lightPositions[i * 3 + 1] = item.pos.y - O.y;
-    lightPositions[i * 3 + 2] = item.pos.z - O.z;
-    originalLightY[i] = item.pos.y - O.y;
-  });
-  const lightsGeom = new BufferGeometry();
-  lightsGeom.setAttribute('position', new BufferAttribute(lightPositions, 3));
-  const lightsMat = new PointsMaterial({
-    color: farDebug ? 0xffffff : 0xffb855,
-    size: farDebug ? 24 : 7,
-    sizeAttenuation: false,
-    transparent: true,
-    opacity: farDebug ? 1.0 : 0,
-    depthWrite: false,
-    depthTest: !farDebug,
-    fog: false,
-  });
-  const nightPoints = new Points(lightsGeom, lightsMat);
-  nightPoints.frustumCulled = false;
-  nightPoints.name = 'far-settlement-lights';
-  nightPoints.visible = farDebug;
-  group.add(nightPoints);
-
   let tiles = 0, visible = 0, stopped = false;
-  const stats = { calls: 0, triangles: 0 }, fixed = [sea, lake, river, crater, sky, wallBatch, roofBatch, nightPoints, ...settlementSmoke.values()];
-  const fixedTriangles = fixed.reduce((sum, mesh) => sum + ((mesh as Mesh).geometry?.index?.count ?? (mesh as Mesh).geometry?.getAttribute('position')?.count ?? 0) / 3, 0);
+  const stats = { calls: 0, triangles: 0 }, fixed = [sea, lake, river, crater, sky];
+  const fixedTriangles = fixed.reduce((sum, mesh) => sum + (mesh.geometry.index?.count ?? mesh.geometry.getAttribute('position').count) / 3, 0);
   const tileTriangles: number[] = [];
   const bounds: Sphere[] = [], frustum = new Frustum(), projection = new Matrix4();
   const ready = (async () => {
@@ -293,33 +147,7 @@ export function nationalView(
       if (performance.now() - slice > 1.5) { await new Promise(resolve => setTimeout(resolve, 0)); slice = performance.now(); }
     }
   })();
-  let farWallsShown = 0;
-  let farRoofsShown = 0;
-
-  const farStats = {
-    get totalMasses() { return totalMasses; },
-    get visibleWalls() { return farWallsShown; },
-    get visibleRoofs() { return farRoofsShown; },
-    get farEnabled() { return farEnabled; },
-    get debug() { return farDebug; },
-  };
-
-  return {
-    group,
-    sky,
-    ready,
-    stats,
-    farStats,
-    setFarEnabled(enabled: boolean) {
-      farEnabled = enabled;
-      wallBatch.visible = enabled;
-      roofBatch.visible = enabled;
-      nightPoints.visible = enabled;
-      for (const smoke of settlementSmoke.values()) smoke.visible = enabled;
-    },
-    get tiles() { return tiles; },
-    get visible() { return visible; },
-    update(camera, resident, isSettlementLoaded) {
+  return { group, sky, ready, stats, get tiles() { return tiles; }, get visible() { return visible; }, update(camera, resident) {
     let count = 0;
     if (resident) for (const cells of resident) for (const cell of cells.values()) {
       if (count === reserved.length) break;
@@ -332,79 +160,12 @@ export function nationalView(
       const shown = frustum.intersectsSphere(sphere); batch.setVisibleAt(i, shown);
       if (shown) { visible++; triangles += tileTriangles[i]!; }
     });
-
-    // Update far settlements handover visibility
-    farWallsShown = 0;
-    farRoofsShown = 0;
-    wallBatch.visible = farEnabled;
-    roofBatch.visible = farEnabled;
-
-    for (const s of FAR_SETTLEMENTS) {
-      const loaded = isSettlementLoaded ? isSettlementLoaded(s.id) : false;
-      const show = farEnabled && (farDebug || !loaded);
-      const instances = settlementInstances.get(s.id);
-      if (instances) {
-        for (const inst of instances.walls) {
-          wallBatch.setVisibleAt(inst, show);
-          if (show) farWallsShown++;
-        }
-        for (const inst of instances.roofs) {
-          roofBatch.setVisibleAt(inst, show);
-          if (show) farRoofsShown++;
-        }
-      }
-      const smoke = settlementSmoke.get(s.id);
-      if (smoke) smoke.visible = show;
-    }
-
-    if (farDebug) {
-      nightPoints.visible = farEnabled;
-      lightsMat.opacity = 1.0;
-      const posAttr = lightsGeom.getAttribute('position') as BufferAttribute;
-      let changed = false;
-      allLightPoints.forEach((_, i) => {
-        if (posAttr.getY(i) !== originalLightY[i]!) {
-          posAttr.setY(i, originalLightY[i]!);
-          changed = true;
-        }
-      });
-      if (changed) posAttr.needsUpdate = true;
-    } else {
-      const night = nightness.value;
-      nightPoints.visible = farEnabled && night > 0.05;
-      if (nightPoints.visible) {
-        lightsMat.opacity = Math.min(1, night * 1.5);
-        const posAttr = lightsGeom.getAttribute('position') as BufferAttribute;
-        let changed = false;
-        allLightPoints.forEach((item, i) => {
-          const loaded = isSettlementLoaded ? isSettlementLoaded(item.sId) : false;
-          const targetY = loaded ? -99999 : originalLightY[i]!;
-          if (posAttr.getY(i) !== targetY) {
-            posAttr.setY(i, targetY);
-            changed = true;
-          }
-        });
-        if (changed) posAttr.needsUpdate = true;
-      }
-    }
-
-    let fixedCalls = 0;
-    for (const mesh of fixed) {
-      if (mesh.visible) fixedCalls++;
-    }
-    stats.calls = (visible ? 1 : 0) + fixedCalls + 1;
-    stats.triangles = triangles + fixedTriangles + farWallsShown * 12 + farRoofsShown * 6;
+    // The batch is one draw; the fixed meshes and the plume are one each.
+    stats.calls = (visible ? 1 : 0) + fixed.length + 1; stats.triangles = triangles + fixedTriangles;
   }, dispose() {
     stopped = true; batch.dispose(); farMaterial.dispose();
     group.removeFromParent();
     group.traverse(object => { const mesh = object as Mesh; if (mesh === batch) return; mesh.geometry?.dispose(); });
     waterMat.dispose(); (crater.material as Material).dispose(); plumeMat.dispose(); (sky.material as Material).dispose();
-    wallBatch.dispose(); wallMat.dispose();
-    roofBatch.dispose(); roofMat.dispose();
-    lightsGeom.dispose(); lightsMat.dispose();
-    for (const smoke of settlementSmoke.values()) {
-      smoke.geometry?.dispose();
-      (smoke.material as Material)?.dispose();
-    }
   } };
 }

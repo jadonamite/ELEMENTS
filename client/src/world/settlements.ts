@@ -1,5 +1,5 @@
 import RAPIER from '@dimforge/rapier3d-compat';
-import { BatchedMesh, Group, InstancedBufferGeometry, InstancedMesh, Mesh, Points, type Camera, type Material, type LOD } from 'three';
+import { BatchedMesh, Group, type Vector3, InstancedBufferGeometry, InstancedMesh, Mesh, Points, type Camera, type Material, type LOD } from 'three';
 import { LEGACY_SINDR_ORIGIN as ORIGIN } from '../../../shared/src/world/ignis/coordinates.js';
 import { groundHeight } from '../../../shared/src/world/ignis/ground.js';
 import {
@@ -7,11 +7,12 @@ import {
   rockGroupCells,
   type RockHouseGroup,
 } from '../../../shared/src/world/ignis/rock-houses.js';
-import { SETTLEMENT_PRECINCTS, settlementCells, sindrCells, type SettlementPrecinct } from '../../../shared/src/world/ignis/settlements.js';
+import { SETTLEMENT_PRECINCTS, settlementCells, type SettlementPrecinct } from '../../../shared/src/world/ignis/settlements.js';
 import { SETTLEMENT_SHRINE, shrineOfPrecinct } from '../../../shared/src/net/places.js';
 import { WorldBuilder, seeded, type Bucket, type Emitter } from './builder.js';
 import { createEmbers, createFires } from './effects.js';
-import { buildRockGroupLOD, type RockGroupLOD } from './rock-houses.js';
+import { buildRockGroupLOD, rockHouse, type RockGroupLOD } from './rock-houses.js';
+import { ROCK_HOUSE_SITES } from '../../../shared/src/world/ignis/rock-sites.js';
 import { townHouse } from './style-kit.js';
 import { addShells } from './town-physics.js';
 
@@ -26,8 +27,10 @@ interface Resident {
 
 type StreamOwner =
   | { kind: 'precinct'; id: string; place: SettlementPrecinct; cells: readonly string[] }
-  | { kind: 'rock-group'; id: string; group: RockHouseGroup; cells: readonly string[] }
-  | { kind: 'sindr'; id: string; cells: readonly string[] };
+  | { kind: 'rock-group'; id: string; group: RockHouseGroup; cells: readonly string[] };
+
+/** A settlement's build as planned: where its pieces, lights and chimneys go, in scene coordinates. */
+export interface SettlementPlan { id: string; pieces: WorldBuilder['pieces']; emitters: readonly Emitter[]; chimneys: readonly Vector3[] }
 
 /** Places a settlement's scanned props (the shrine's brazier) from the zone's shared models. */
 export type SettlementProps = (placements: WorldBuilder['props'], into: Group) => Promise<void>;
@@ -52,11 +55,6 @@ export class SettlementStream {
       group,
       cells: rockGroupCells(group),
     })),
-    {
-      kind: 'sindr' as const,
-      id: 'ignis:settlement:sindr',
-      cells: sindrCells(),
-    },
   ];
   private lit: ReadonlySet<string> = new Set();
 
@@ -93,29 +91,28 @@ export class SettlementStream {
       const wanted = owner.cells.some(key => cells.has(key));
       if (wanted && !this.resident.has(owner.id)) {
         if (owner.kind === 'precinct') this.load(owner.place);
-        else if (owner.kind === 'rock-group') this.loadRockGroup(owner.group);
-        else this.loadSindr(owner.id);
+        else this.loadRockGroup(owner.group);
       }
       if (!wanted) this.unload(owner.id);
     }
   }
 
-  isLoaded(id: string): boolean {
-    if (this.resident.has(id)) return true;
-    for (const key of this.resident.keys()) {
-      if (key === id || key.endsWith(`:${id}`) || id.endsWith(`:${key}`)) return true;
-    }
-    return false;
-  }
+  /** Whether a settlement's near build is in the scene; the far view hides that settlement's far version meanwhile. */
+  isLoaded(id: string): boolean { return this.resident.has(id); }
 
-  private loadSindr(id: string): void {
-    const group = new Group();
-    group.name = id;
-    this.resident.set(id, {
-      group,
-      colliders: [],
-      builder: new WorldBuilder({ low: this.low }),
-      lit: false,
+  /**
+   * Every streamed settlement as the near build would place it, without geometry: the far view draws these plans,
+   * so a settlement looks the same from afar as up close and follows every change to its build by itself.
+   */
+  plans(): SettlementPlan[] {
+    return this.owners.map(owner => {
+      const b = new WorldBuilder({ low: this.low, plan: true });
+      const sites = ROCK_HOUSE_SITES.filter(s => s.group === (owner.kind === 'rock-group' ? owner.group.id : 'cinderpit'));
+      if (owner.kind === 'precinct') buildSettlement(b, owner.place, false);
+      if (owner.kind === 'rock-group' || owner.place.id === 'ignis:settlement:cinderpit') {
+        for (const site of sites) rockHouse(b, site, 0, seeded(site.x + site.z + site.sill), groundHeight, ORIGIN);
+      }
+      return { id: owner.id, pieces: b.pieces, emitters: b.emitters, chimneys: b.chimneys };
     });
   }
 
@@ -259,6 +256,8 @@ function buildSettlement(b: WorldBuilder, place: SettlementPrecinct, lit = false
   if (place.id === 'ignis:settlement:cinderpit') {
     const cinderpitGroup = ROCK_HOUSE_GROUPS.find(g => g.id === 'cinderpit');
     if (cinderpitGroup && cinderpitGroup.lane.length > 1) {
+      // The lane is surveyed in scene coordinates, so it is laid from the scene frame, not the precinct's.
+      b.at(0, 0, 0);
       for (let i = 0; i < cinderpitGroup.lane.length - 1; i++) {
         const p0 = cinderpitGroup.lane[i]!;
         const p1 = cinderpitGroup.lane[i + 1]!;
