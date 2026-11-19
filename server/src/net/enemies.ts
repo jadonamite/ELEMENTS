@@ -87,6 +87,7 @@ export const KINDS: Record<EnemyKind, KindTuning> = {
   armed: villainKind('armed'),
   robber: villainKind('robber', 100),
   deserter: villainKind('deserter', deserterTuning?.deserterBands?.baseHealth ?? 140),
+  bender: villainKind('bender'),
 };
 
 /** How far an enemy follows a player from where it lives before it gives up. */

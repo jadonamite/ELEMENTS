@@ -7,7 +7,7 @@ import {
 } from '@elements/shared';
 import { nationalRegion, networkPosition, regionContains } from './coordinates.js';
 
-export type EnemyKind = 'hound' | 'brawler' | 'armed' | 'robber' | 'deserter';
+export type EnemyKind = 'hound' | 'brawler' | 'armed' | 'robber' | 'deserter' | 'bender';
 
 export interface EnemySpawn {
   id: string;

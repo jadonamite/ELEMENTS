@@ -7,7 +7,7 @@ import { takeOffArmour, wearArmour, wornLook } from '../economy/armourService.js
 import { balance } from '../net/balance.js';
 import { SNAPSHOT_RATE } from '../net/constants.js';
 import { isGuest } from '../net/money.js';
-import { ServerRobberGang } from '../net/outlaws.js';
+import { ServerDeserterBand, ServerRobberGang } from '../net/outlaws.js';
 import { closeZone, enterRoom, leaveRoom, openZone } from '../net/presence.js';
 import { OPEN_TIER, ServerPlayer, ZoneWorld, type Identity, type WorldEvent } from '../net/world.js';
 import { ZoneEconomy, type EconEvent } from '../net/zone-economy.js';
@@ -80,6 +80,7 @@ export class ZoneRoom extends Room {
   world!: ZoneWorld;
   economy!: ZoneEconomy;
   outlaws?: ServerRobberGang;
+  deserters?: ServerDeserterBand;
   clockMinute = 4;
   clockSpeed = 1;
   private started = 0;
@@ -97,8 +98,9 @@ export class ZoneRoom extends Room {
     const zone = typeof options?.zone === 'string' ? options.zone : 'arena';
     this.world = new ZoneWorld(zone);
     this.economy = new ZoneEconomy(this.world);
-    if (zone === 'sindr') {
+    if (zone === 'sindr' || zone === SPAWN_REGION) {
       this.outlaws = new ServerRobberGang();
+      this.deserters = new ServerDeserterBand();
     }
     const dayNight = balance.world.dayNight;
     this.clockSpeed = typeof options?.speed === 'number' ? options.speed : 1;
@@ -128,6 +130,12 @@ export class ZoneRoom extends Room {
       this.pay(this.economy.drain());
       if (this.outlaws) {
         const notices = this.outlaws.update(dt, this.now(), this.world, this.economy, this.clockMinute);
+        for (const text of notices) {
+          this.broadcast('notice', { text });
+        }
+      }
+      if (this.deserters) {
+        const notices = this.deserters.update(dt, this.now(), this.world, this.economy, this.clockMinute);
         for (const text of notices) {
           this.broadcast('notice', { text });
         }
@@ -420,6 +428,7 @@ export class ZoneRoom extends Room {
       if (nationalAccounts.get(p.accountId) === p) nationalAccounts.delete(p.accountId);
     }
     this.outlaws?.despawn(this.world);
+    this.deserters?.despawn(this.world);
     this.economy.dispose();
     closeZone(this.world.zone);
   }
