@@ -44,20 +44,25 @@ function derivePrecinctSettlement(place: SettlementPrecinct): FarSettlement {
       const h = 5.5 + foundation;
       const roof = (s.d / 2) * Math.tan(0.5);
       masses.push({ x: s.x, y: gh, z: s.z, yaw: s.yaw, w: s.w, d: s.d, h, roof });
-      lights.push({ x: s.x, y: s.sill + 1.2, z: s.z });
+      const dx = (s.d / 2 + 0.4) * Math.sin(s.yaw);
+      const dz = (s.d / 2 + 0.4) * Math.cos(s.yaw);
+      lights.push({ x: s.x + dx, y: s.sill + 1.5, z: s.z + dz });
+      lights.push({ x: s.x - dx, y: s.sill + 1.5, z: s.z - dz });
     }
     const hfX = place.x + 24;
     const hfZ = place.z + 68;
     const hfY = groundHeight(hfX, hfZ);
     masses.push({ x: hfX, y: hfY, z: hfZ, yaw: 0, w: 13, d: 13, h: 10, roof: 0 });
     smoke.push({ x: hfX, y: hfY + 11, z: hfZ });
-    lights.push({ x: hfX, y: hfY + 3, z: hfZ });
+    lights.push({ x: hfX, y: hfY + 3, z: hfZ + 7 });
+    lights.push({ x: hfX, y: hfY + 3, z: hfZ - 7 });
 
     const rrX = place.x;
     const rrZ = place.z - 69;
     const rrY = groundHeight(rrX, rrZ);
     masses.push({ x: rrX, y: rrY, z: rrZ, yaw: 0, w: 14, d: 11, h: 4.5, roof: 2.6 });
-    lights.push({ x: rrX, y: rrY + 2, z: rrZ });
+    lights.push({ x: rrX, y: rrY + 2, z: rrZ + 6 });
+    lights.push({ x: rrX, y: rrY + 2, z: rrZ - 6 });
 
     if (rimSites.length >= 5) {
       const s1 = rimSites[1]!;
@@ -71,14 +76,18 @@ function derivePrecinctSettlement(place: SettlementPrecinct): FarSettlement {
       const wz = place.z + h.z;
       const wy = groundHeight(wx, wz);
       masses.push({ x: wx, y: wy, z: wz, yaw: h.yaw, w: h.w, d: h.d, h: 4.2, roof: 2.2 });
-      lights.push({ x: wx, y: wy + 1.8, z: wz });
+      const fdx = (h.d / 2 + 0.4) * Math.sin(h.yaw);
+      const fdz = (h.d / 2 + 0.4) * Math.cos(h.yaw);
+      lights.push({ x: wx + fdx, y: wy + 1.8, z: wz + fdz });
+      lights.push({ x: wx - fdx, y: wy + 1.8, z: wz - fdz });
     }
 
     const rrX = place.x;
     const rrZ = place.z - 69;
     const rrY = groundHeight(rrX, rrZ);
     masses.push({ x: rrX, y: rrY, z: rrZ, yaw: 0, w: 14, d: 11, h: 4.5, roof: 2.6 });
-    lights.push({ x: rrX, y: rrY + 2, z: rrZ });
+    lights.push({ x: rrX, y: rrY + 2, z: rrZ + 6 });
+    lights.push({ x: rrX, y: rrY + 2, z: rrZ - 6 });
 
     if (place.industry === 'fishing') {
       const mX = place.x - 53;
@@ -223,7 +232,10 @@ function deriveHamletSettlement(): FarSettlement {
     const h = 5.5 + foundation;
     const roof = (s.d / 2) * Math.tan(0.5);
     masses.push({ x: s.x, y: gh, z: s.z, yaw: s.yaw, w: s.w, d: s.d, h, roof });
-    lights.push({ x: s.x, y: s.sill + 1.2, z: s.z });
+    const dx = (s.d / 2 + 0.4) * Math.sin(s.yaw);
+    const dz = (s.d / 2 + 0.4) * Math.cos(s.yaw);
+    lights.push({ x: s.x + dx, y: s.sill + 1.5, z: s.z + dz });
+    lights.push({ x: s.x - dx, y: s.sill + 1.5, z: s.z - dz });
   }
 
   if (hamletSites.length >= 6) {
@@ -264,7 +276,8 @@ function deriveSindrSettlement(): FarSettlement {
     const g = toGlobal(a.x, a.z);
     const m = mass(g.x, g.z, a.yaw, 9.4, 9.4, 8.4, 2.8);
     masses.push(m);
-    lights.push({ x: g.x, y: m.y + 3.2, z: g.z });
+    lights.push({ x: g.x + Math.sin(a.yaw) * 5.2, y: m.y + 3.2, z: g.z + Math.cos(a.yaw) * 5.2 });
+    lights.push({ x: g.x - Math.sin(a.yaw) * 5.2, y: m.y + 3.2, z: g.z - Math.cos(a.yaw) * 5.2 });
     smoke.push({ x: g.x, y: m.y + 11.2, z: g.z });
   }
 
@@ -273,7 +286,8 @@ function deriveSindrSettlement(): FarSettlement {
   const innG = toGlobal(inn.x, inn.z);
   const innMass = mass(innG.x, innG.z, inn.yaw, 12, 9, 6.5, 2.4);
   masses.push(innMass);
-  lights.push({ x: innG.x, y: innMass.y + 2.5, z: innG.z });
+  lights.push({ x: innG.x + Math.sin(inn.yaw) * 5.0, y: innMass.y + 2.5, z: innG.z + Math.cos(inn.yaw) * 5.0 });
+  lights.push({ x: innG.x - Math.sin(inn.yaw) * 5.0, y: innMass.y + 2.5, z: innG.z - Math.cos(inn.yaw) * 5.0 });
   smoke.push({ x: innG.x, y: innMass.y + 9.0, z: innG.z });
 
   // 3. Master's Hall
@@ -281,15 +295,17 @@ function deriveSindrSettlement(): FarSettlement {
   const hallG = toGlobal(hall.x, hall.z);
   const hallMass = mass(hallG.x, hallG.z, hall.yaw, 22, 9, 5.8, 2.7);
   masses.push(hallMass);
-  lights.push({ x: hallG.x - 6, y: hallMass.y + 2.0, z: hallG.z + 4 });
-  lights.push({ x: hallG.x + 6, y: hallMass.y + 2.0, z: hallG.z + 4 });
+  lights.push({ x: hallG.x - 6, y: hallMass.y + 2.5, z: hallG.z + 5.0 });
+  lights.push({ x: hallG.x + 6, y: hallMass.y + 2.5, z: hallG.z + 5.0 });
+  lights.push({ x: hallG.x, y: hallMass.y + 2.5, z: hallG.z - 5.0 });
 
   // 4. Brandr's Keep
   const keep = anchor('keep');
   const keepG = toGlobal(keep.x, keep.z);
   const keepMass = mass(keepG.x, keepG.z, keep.yaw, 16, 14, 18.0, 0);
   masses.push(keepMass);
-  lights.push({ x: keepG.x, y: keepMass.y + 18.2, z: keepG.z });
+  lights.push({ x: keepG.x, y: keepMass.y + 18.2, z: keepG.z + 7.5 });
+  lights.push({ x: keepG.x, y: keepMass.y + 18.2, z: keepG.z - 7.5 });
   smoke.push({ x: keepG.x, y: keepMass.y + 18.5, z: keepG.z });
 
   // 5. Great Forge
@@ -298,14 +314,16 @@ function deriveSindrSettlement(): FarSettlement {
   const forgeMass = mass(forgeG.x, forgeG.z, forge.yaw, 24, 18, 7.0, 3.0);
   masses.push(forgeMass);
   smoke.push({ x: forgeG.x, y: forgeMass.y + 10.0, z: forgeG.z });
-  lights.push({ x: forgeG.x, y: forgeMass.y + 2.5, z: forgeG.z });
+  lights.push({ x: forgeG.x, y: forgeMass.y + 2.5, z: forgeG.z + 9.5 });
+  lights.push({ x: forgeG.x, y: forgeMass.y + 2.5, z: forgeG.z - 9.5 });
 
   // 6. Raid Hall
   const raid = anchor('raid_hall');
   const raidG = toGlobal(raid.x, raid.z);
   const raidMass = mass(raidG.x, raidG.z, raid.yaw, 18, 12, 6.0, 2.5);
   masses.push(raidMass);
-  lights.push({ x: raidG.x, y: raidMass.y + 2.5, z: raidG.z });
+  lights.push({ x: raidG.x, y: raidMass.y + 2.5, z: raidG.z + 6.5 });
+  lights.push({ x: raidG.x, y: raidMass.y + 2.5, z: raidG.z - 6.5 });
 
   // 7. Market Anvil smoke
   const anvil = anchor('counter_anvil');
@@ -331,7 +349,10 @@ function deriveSindrSettlement(): FarSettlement {
     const g = toGlobal(nl.lx, nl.lz);
     const m = mass(g.x, g.z, nl.yaw, nl.w, nl.d, nl.h, nl.roof);
     masses.push(m);
-    lights.push({ x: g.x, y: m.y + 2.0, z: g.z });
+    const dx = (nl.d / 2 + 0.4) * Math.sin(nl.yaw);
+    const dz = (nl.d / 2 + 0.4) * Math.cos(nl.yaw);
+    lights.push({ x: g.x + dx, y: m.y + 2.0, z: g.z + dz });
+    lights.push({ x: g.x - dx, y: m.y + 2.0, z: g.z - dz });
   }
 
   // 10. Cinder Row Houses
@@ -348,7 +369,10 @@ function deriveSindrSettlement(): FarSettlement {
     const g = toGlobal(rl.lx, rl.lz);
     const m = mass(g.x, g.z, rl.yaw, rl.w, rl.d, 5.5, 2.2);
     masses.push(m);
-    lights.push({ x: g.x, y: m.y + 2.0, z: g.z });
+    const dx = (rl.d / 2 + 0.4) * Math.sin(rl.yaw);
+    const dz = (rl.d / 2 + 0.4) * Math.cos(rl.yaw);
+    lights.push({ x: g.x + dx, y: m.y + 2.0, z: g.z + dz });
+    lights.push({ x: g.x - dx, y: m.y + 2.0, z: g.z - dz });
   }
 
   // 11. Market Slice Shells
@@ -360,7 +384,8 @@ function deriveSindrSettlement(): FarSettlement {
     const yaw = s.face === 'north' ? Math.PI : 0;
     const m = mass(cx, cz, yaw, cw, cd, 5.5, 2.2);
     masses.push(m);
-    lights.push({ x: cx, y: m.y + 2.0, z: cz });
+    const dz = (cd / 2 + 0.4) * (s.face === 'north' ? -1 : 1);
+    lights.push({ x: cx, y: m.y + 2.0, z: cz + dz });
   }
 
   return {
