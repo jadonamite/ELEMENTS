@@ -68,7 +68,7 @@ export const BUILDING_VARIANTS: readonly BuildingVariant[] = [
 export const BUILDING_RULES: {
   maxFoundation: number; maxBuried: number;
   stepRise: number; maxSteps: number; maxRampGrade: number;
-  roadMargin: number; footprintGap: number;
+  roadMargin: number; footprintGap: number; maxApproach: number;
 } = {
   /** A foundation may reach this far below the sill. */
   maxFoundation: 8,
@@ -79,6 +79,8 @@ export const BUILDING_RULES: {
   roadMargin: 4,
   /** Between two footprints. */
   footprintGap: 2,
+  /** The foot of a door's access is at most this far from a lane's edge. */
+  maxApproach: 6,
 };
 
 export interface SiteCheck {
@@ -88,6 +90,8 @@ export interface SiteCheck {
   roadClear?: (x: number, z: number) => boolean;
   /** Other sites whose footprints must keep `footprintGap` away. */
   neighbours?: readonly BuildingSite[];
+  /** Metres from (x, z) to the edge of the nearest lane or path; when given, every door must open onto one. */
+  laneDistance?: (x: number, z: number) => number;
 }
 
 export type SiteVerdict = { ok: true } | { ok: false; reason: string };
@@ -179,6 +183,12 @@ export function checkBuildingSite(site: BuildingSite, ctx: SiteCheck): SiteVerdi
   if (thresholdGround > site.sill + 1e-9) return { ok: false, reason: 'door threshold above the sill' };
   if (Math.abs(footGround - site.landing) > 0.15) {
     return { ok: false, reason: `landing ${site.landing.toFixed(2)} does not meet the ground at the access foot (${footGround.toFixed(2)})` };
+  }
+  // The door opens onto its lane: the access foot reaches it, and the back of the house is further from it.
+  if (ctx.laneDistance) {
+    const back = siteToWorld(site, site.door, -site.d / 2);
+    const toFoot = ctx.laneDistance(foot.x, foot.z), toBack = ctx.laneDistance(back.x, back.z);
+    if (toFoot > BUILDING_RULES.maxApproach || toFoot >= toBack) return { ok: false, reason: 'door does not open onto a lane' };
   }
   for (const other of ctx.neighbours ?? []) {
     if (other.id !== site.id && overlaps(site, other)) return { ok: false, reason: `overlaps ${other.id}` };

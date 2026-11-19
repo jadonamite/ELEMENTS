@@ -20,8 +20,10 @@ const LANE_BLEND = 4;
 const PAD_APRON = 2;
 const PAD_BLEND = 5;
 const FIELD_BLEND = 6;
-/** Metres of run per metre of height at a join: at most 0.375 of a metre per metre after smoothstep. */
-const JOIN_RUN = 4;
+/** Metres of run per metre of height at a join: at most 0.19 of a metre per metre after smoothstep, which is
+ * flatter than the terrace rule the land itself is cut by (3 m over a quarter of a step), and leaves room for
+ * two joins to overlap without either of them breaking the half-metre-per-metre rule. */
+const JOIN_RUN = 8;
 
 function hold(height: number, target: number, distance: number, flat: number, base: number): number {
   if (distance <= flat) return target;
@@ -58,10 +60,18 @@ export function settlementSiteGround(x: number, z: number, height: number): numb
       const near = laneNear(lane, x, z);
       h = hold(h, near.h, near.distance, lane.width / 2, LANE_BLEND);
     }
+    // Pads are averaged by proximity rather than applied one after another, so the answer does not depend on
+    // the order the sites are authored in and two pads meeting between two houses cannot step against each
+    // other. Each pad still holds its own landing exactly where it is the only one in reach.
+    let sum = 0, weight = 0, nearest = Infinity;
     for (const site of plan.sites) {
-      const distance = rectDistance(x, z, site.w, site.d, site.yaw, site.x, site.z) - PAD_APRON;
-      h = hold(h, site.landing, Math.max(0, distance), 0, PAD_BLEND);
+      const distance = Math.max(0, rectDistance(x, z, site.w, site.d, site.yaw, site.x, site.z) - PAD_APRON);
+      const w = 1 / (distance * distance + 0.25);
+      sum += w * site.landing;
+      weight += w;
+      if (distance < nearest) nearest = distance;
     }
+    if (weight > 0) h = hold(h, sum / weight, nearest, 0, PAD_BLEND);
   }
   return h;
 }

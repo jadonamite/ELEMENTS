@@ -141,116 +141,125 @@ const stationRange = (from: number, to: number, step: number): number[] => {
 };
 
 // ---------------------------------------------------------------------------------------------------------------
-// Terrace village: terraced fields either side of a street that continues the arriving road, with an upper lane
-// into the fields and a lower lane along the scarp. 35 buildings, 6 fields, 2 field paths.
+// Terrace village: the street leaves the arriving road's end heading south-east, with an upper lane into the
+// terraced fields and a lower lane along the scarp. 35 buildings, 6 fields, 2 field paths.
 // ---------------------------------------------------------------------------------------------------------------
 
 const TERRACE_STREET: SettlementLane = {
-  // The road's last two stations run (9147, 10842) -> (9200, 10800); the street continues that line both ways.
+  // The arriving road ends on (9200, 10800) coming from (9147, 10842); the street carries on along that bearing,
+  // so no site stands inside the road's shoulder and the village opens away from the road.
   id: 'terrace-street', width: 5.5,
-  points: [{ x: 9020, z: 10945, h: 243 }, { x: 9200, z: 10800, h: 240 }, { x: 9340, z: 10690, h: 243 }],
+  points: [{ x: 9200, z: 10800, h: 240 }, { x: 9340, z: 10690, h: 243 }, { x: 9480, z: 10595, h: 248 }],
 };
 const TERRACE_UPPER: SettlementLane = {
+  // Leaves the street at station 120 and runs north toward the river, ending on the bank above it.
   id: 'terrace-upper-lane', width: 4,
-  points: [{ x: 9106, z: 10876, h: 241.6 }, { x: 9050, z: 11020, h: 241 }, { x: 8960, z: 11120, h: 240.5 }, { x: 8850, z: 11160, h: 241 }],
+  points: [{ x: 9294, z: 10726, h: 242 }, { x: 9280, z: 10860, h: 237.5 }, { x: 9200, z: 10970, h: 237 }],
 };
 const TERRACE_LOWER: SettlementLane = {
+  // Leaves the street at station 260 and runs east along the scarp.
   id: 'terrace-lower-lane', width: 4,
-  points: [{ x: 9254, z: 10757, h: 241.2 }, { x: 9380, z: 10700, h: 244 }, { x: 9500, z: 10660, h: 247 }, { x: 9620, z: 10620, h: 250 }],
+  points: [{ x: 9408, z: 10644, h: 245.4 }, { x: 9510, z: 10690, h: 240 }, { x: 9620, z: 10710, h: 240 }, { x: 9720, z: 10670, h: 247 }],
 };
+// The village keeps to the south bank: no lane or path crosses the river until it has a bridge.
 const TERRACE_PATH_WEST: SettlementLane = {
   id: 'terrace-west-path', width: 2,
-  points: [{ x: 8885, z: 11150, h: 241 }, { x: 8800, z: 11170, h: 240.5 }, { x: 8700, z: 11190, h: 240.5 }],
+  points: [{ x: 9200, z: 10970, h: 237 }, { x: 9175, z: 10945, h: 237 }, { x: 9150, z: 10925, h: 239 }],
+};
+const TERRACE_PATH_NORTH: SettlementLane = {
+  id: 'terrace-north-path', width: 2,
+  points: [{ x: 9200, z: 10970, h: 237 }, { x: 9240, z: 10960, h: 234.7 }, { x: 9262, z: 10952, h: 234 }],
+};
+const TERRACE_PATH_SOUTH: SettlementLane = {
+  id: 'terrace-south-path', width: 2,
+  points: [{ x: 9460, z: 10600, h: 247.5 }, { x: 9400, z: 10570, h: 249 }, { x: 9342, z: 10572, h: 249 }],
 };
 const TERRACE_PATH_EAST: SettlementLane = {
   id: 'terrace-east-path', width: 2,
-  points: [{ x: 9530, z: 10650, h: 247.5 }, { x: 9560, z: 10580, h: 249 }, { x: 9480, z: 10560, h: 249.5 }],
+  points: [{ x: 9720, z: 10670, h: 247 }, { x: 9700, z: 10790, h: 237 }, { x: 9660, z: 10870, h: 232 }, { x: 9610, z: 10930, h: 229 }, { x: 9555, z: 10960, h: 228 }],
 };
 
+/**
+ * One field per terrace band, each rectangle inside a band the land already holds flat, so a field levels what
+ * is there instead of raising a mound: every `level` is a multiple of `TERRACE_STEP` and within 0.15 m of the
+ * ground under the whole rectangle. Neighbouring bands stand 3 m apart, so a bank between fields is one step.
+ */
 const TERRACE_FIELDS: readonly SettlementField[] = [
-  { id: 'terrace-field-upper', x: 8930, z: 11030, w: 70, d: 38, yaw: -1.94, level: 242 },
-  { id: 'terrace-field-west', x: 8790, z: 11190, w: 60, d: 34, yaw: -1.94, level: 239 },
-  { id: 'terrace-field-east', x: 9050, z: 11200, w: 50, d: 30, yaw: -1.94, level: 236 },
-  { id: 'terrace-field-south', x: 9330, z: 10550, w: 60, d: 36, yaw: 0.62, level: 249 },
-  { id: 'terrace-field-lower', x: 9460, z: 10730, w: 60, d: 34, yaw: 0.69, level: 246 },
-  { id: 'terrace-field-far', x: 9570, z: 10640, w: 50, d: 30, yaw: 0.69, level: 252 },
+  { id: 'terrace-field-upper', x: 9284, z: 10944, w: 44, d: 26, yaw: 0.7, level: 234 },
+  { id: 'terrace-field-west', x: 9132, z: 10904, w: 44, d: 26, yaw: 0.7, level: 240 },
+  { id: 'terrace-field-east', x: 9490, z: 10990, w: 44, d: 26, yaw: 0.7, level: 228 },
+  { id: 'terrace-field-south', x: 9316, z: 10574, w: 44, d: 26, yaw: 0.2, level: 249 },
+  { id: 'terrace-field-lower', x: 9556, z: 10856, w: 56, d: 32, yaw: 0, level: 231 },
+  { id: 'terrace-field-far', x: 9654, z: 10934, w: 44, d: 26, yaw: -0.2, level: 228 },
 ];
 
+const TERRACE_SETTLEMENT = 'ignis:settlement:terrace-village';
+/** Street houses stand 9 m off the centreline: past the road's margin and clear of its shoulder. */
+const STREET_SETBACK = 9;
 const TERRACE_SITES: readonly BuildingSite[] = [
-  ...row('ignis:settlement:terrace-village', TERRACE_STREET, 1, stationRange(30, 390, 27.7), {
-    setback: LANE_WALK + 2.75, variants: [0, 1, 3, 0, 2],
-    prefix: 'terrace-street',
+  ...row(TERRACE_SETTLEMENT, TERRACE_STREET, 1, stationRange(30, 340, 25.83), {
+    setback: STREET_SETBACK, variants: [0, 1, 3, 0, 2], prefix: 'terrace-street',
   }, {
     5: { variant: 5, kind: 'shop', door: 1.6 },
   }),
-  ...row('ignis:settlement:terrace-village', TERRACE_STREET, -1, stationRange(44, 374, 33), {
-    setback: LANE_WALK + 2.75, variants: [1, 0, 2, 4, 0],
-    prefix: 'terrace-street',
+  // The right side leaves the lower lane's junction (station 260) open.
+  ...row(TERRACE_SETTLEMENT, TERRACE_STREET, -1, [...stationRange(36, 236, 25), 290, 315, 340], {
+    setback: STREET_SETBACK, variants: [1, 0, 2, 4, 0], prefix: 'terrace-street',
   }, {
     2: { variant: 5, kind: 'shop', door: -1.4 },
     6: { variant: 9, kind: 'landmark' },
   }),
-  ...row('ignis:settlement:terrace-village', TERRACE_UPPER, 1, [40, 84, 128, 172, 216, 260], {
-    setback: LANE_WALK + 2, variants: [0, 2, 1, 0, 3],
-    prefix: 'terrace-upper',
+  ...row(TERRACE_SETTLEMENT, TERRACE_UPPER, 1, [40, 80, 120, 160, 200, 240], {
+    setback: LANE_WALK + 2, variants: [0, 2, 1, 0, 3], prefix: 'terrace-upper',
   }, {
     5: { variant: 6, kind: 'works' },
   }),
-  ...row('ignis:settlement:terrace-village', TERRACE_LOWER, 1, [40, 90, 140, 190], {
-    setback: LANE_WALK + 2, variants: [0, 1, 0],
-    prefix: 'terrace-lower',
+  ...row(TERRACE_SETTLEMENT, TERRACE_LOWER, 1, [90, 150, 210, 270], {
+    setback: LANE_WALK + 2, variants: [0, 1, 0], prefix: 'terrace-lower',
   }),
 ];
 
 // ---------------------------------------------------------------------------------------------------------------
-// Pinewatch: a street down the arriving forest road, the saw lane east with the mill and the timber yard, and
-// cottages up the west lane and the north row. 25 buildings, two of them works.
+// Pinewatch: the street leaves the forest road's end heading south, the saw lane runs east with the mill and the
+// timber yard, and cottages line the west lane. 25 buildings, two of them works.
 // ---------------------------------------------------------------------------------------------------------------
 
 const PINEWATCH_STREET: SettlementLane = {
-  // The forest road arrives on (4521, 5554) -> (4500, 5500); the street continues that line.
+  // The forest road ends on (4500, 5500) coming from (4521, 5554); the street carries on along that bearing.
   id: 'pinewatch-street', width: 5.5,
-  points: [{ x: 4572, z: 5686, h: 636 }, { x: 4500, z: 5500, h: 634 }, { x: 4428, z: 5314, h: 629 }],
+  points: [{ x: 4500, z: 5500, h: 634 }, { x: 4430, z: 5320, h: 629.5 }, { x: 4370, z: 5140, h: 626 }],
 };
 const PINEWATCH_SAW: SettlementLane = {
   id: 'pinewatch-saw-lane', width: 4,
-  points: [{ x: 4540, z: 5603, h: 635.1 }, { x: 4640, z: 5570, h: 635 }, { x: 4740, z: 5540, h: 634.5 }, { x: 4840, z: 5510, h: 634.5 }],
+  points: [{ x: 4471, z: 5425, h: 632.1 }, { x: 4580, z: 5420, h: 633 }, { x: 4690, z: 5400, h: 633.5 }, { x: 4800, z: 5380, h: 634 }],
 };
 const PINEWATCH_WEST: SettlementLane = {
   id: 'pinewatch-west-lane', width: 4,
-  points: [{ x: 4469, z: 5420, h: 631.8 }, { x: 4360, z: 5400, h: 631 }, { x: 4250, z: 5420, h: 632 }, { x: 4150, z: 5450, h: 633 }],
+  points: [{ x: 4409, z: 5257, h: 628.3 }, { x: 4300, z: 5270, h: 628 }, { x: 4190, z: 5290, h: 629 }, { x: 4090, z: 5310, h: 630 }],
 };
-const PINEWATCH_NORTH: SettlementLane = {
-  id: 'pinewatch-north-lane', width: 3.5,
-  points: [{ x: 4565, z: 5668, h: 635.8 }, { x: 4650, z: 5700, h: 637 }, { x: 4740, z: 5720, h: 639 }],
+const PINEWATCH_SPUR: SettlementLane = {
+  id: 'pinewatch-south-spur', width: 3.5,
+  points: [{ x: 4384, z: 5181, h: 626.8 }, { x: 4280, z: 5200, h: 627 }, { x: 4180, z: 5220, h: 628 }],
 };
 
+const PINEWATCH_SETTLEMENT = 'ignis:settlement:pinewatch';
 const PINEWATCH_SITES: readonly BuildingSite[] = [
-  ...row('ignis:settlement:pinewatch', PINEWATCH_STREET, 1, stationRange(24, 350, 36.2), {
-    setback: LANE_WALK + 2.75, variants: [0, 1, 2, 0, 3],
-    prefix: 'pinewatch-street',
+  ...row(PINEWATCH_SETTLEMENT, PINEWATCH_STREET, 1, stationRange(32, 375, 42.875), {
+    setback: STREET_SETBACK, variants: [0, 1, 2, 0, 3], prefix: 'pinewatch-street',
   }, {
     4: { variant: 5, kind: 'shop', door: 1.5 },
   }),
-  ...row('ignis:settlement:pinewatch', PINEWATCH_STREET, -1, stationRange(46, 350, 50.7), {
-    setback: LANE_WALK + 2.75, variants: [0, 2, 1, 0],
-    prefix: 'pinewatch-street',
+  ...row(PINEWATCH_SETTLEMENT, PINEWATCH_STREET, -1, stationRange(40, 378, 48.285), {
+    setback: STREET_SETBACK, variants: [0, 2, 1, 0], prefix: 'pinewatch-street',
   }),
-  ...row('ignis:settlement:pinewatch', PINEWATCH_SAW, -1, [30, 120, 210, 275], {
-    setback: LANE_WALK + 4, variants: [0],
-    prefix: 'pinewatch-saw',
+  ...row(PINEWATCH_SETTLEMENT, PINEWATCH_SAW, -1, [30, 120, 210, 275], {
+    setback: LANE_WALK + 4, variants: [0], prefix: 'pinewatch-saw',
   }, {
-    0: { variant: 7, kind: 'works' },
-    1: { variant: 8, kind: 'works' },
-    3: { variant: 0 },
+    1: { variant: 7, kind: 'works' },
+    2: { variant: 8, kind: 'works' },
   }),
-  ...row('ignis:settlement:pinewatch', PINEWATCH_WEST, -1, [50, 110, 170], {
-    setback: LANE_WALK + 2, variants: [0, 1, 0],
-    prefix: 'pinewatch-west',
-  }),
-  ...row('ignis:settlement:pinewatch', PINEWATCH_NORTH, 1, [60], {
-    setback: LANE_WALK + 2, variants: [2],
-    prefix: 'pinewatch-north',
+  ...row(PINEWATCH_SETTLEMENT, PINEWATCH_WEST, -1, [50, 110, 170, 230], {
+    setback: LANE_WALK + 2, variants: [0, 1, 0], prefix: 'pinewatch-west',
   }),
 ];
 
@@ -271,17 +280,18 @@ export const TERRACE_VILLAGE: SettlementPlan = {
   id: 'ignis:settlement:terrace-village', name: 'Terrace village',
   x: 9200, z: 10800, floor: 240, industry: 'farming',
   lanes: [TERRACE_STREET, TERRACE_UPPER, TERRACE_LOWER],
-  fieldPaths: [TERRACE_PATH_WEST, TERRACE_PATH_EAST],
+  fieldPaths: [TERRACE_PATH_WEST, TERRACE_PATH_NORTH, TERRACE_PATH_SOUTH, TERRACE_PATH_EAST],
   fields: TERRACE_FIELDS, sites: TERRACE_SITES,
-  reach: planReach({ x: 9200, z: 10800 }, [TERRACE_STREET, TERRACE_UPPER, TERRACE_LOWER], [TERRACE_PATH_WEST, TERRACE_PATH_EAST], TERRACE_FIELDS, TERRACE_SITES),
+  reach: planReach({ x: 9200, z: 10800 }, [TERRACE_STREET, TERRACE_UPPER, TERRACE_LOWER],
+    [TERRACE_PATH_WEST, TERRACE_PATH_NORTH, TERRACE_PATH_SOUTH, TERRACE_PATH_EAST], TERRACE_FIELDS, TERRACE_SITES),
 };
 
 export const PINEWATCH: SettlementPlan = {
   id: 'ignis:settlement:pinewatch', name: 'Pinewatch',
   x: 4500, z: 5500, floor: 634, industry: 'forestry',
-  lanes: [PINEWATCH_STREET, PINEWATCH_SAW, PINEWATCH_WEST, PINEWATCH_NORTH],
+  lanes: [PINEWATCH_STREET, PINEWATCH_SAW, PINEWATCH_WEST, PINEWATCH_SPUR],
   fieldPaths: [], fields: [], sites: PINEWATCH_SITES,
-  reach: planReach({ x: 4500, z: 5500 }, [PINEWATCH_STREET, PINEWATCH_SAW, PINEWATCH_WEST, PINEWATCH_NORTH], [], [], PINEWATCH_SITES),
+  reach: planReach({ x: 4500, z: 5500 }, [PINEWATCH_STREET, PINEWATCH_SAW, PINEWATCH_WEST, PINEWATCH_SPUR], [], [], PINEWATCH_SITES),
 };
 
 export const SETTLEMENT_SITE_PLANS: readonly SettlementPlan[] = [TERRACE_VILLAGE, PINEWATCH];
