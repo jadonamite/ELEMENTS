@@ -231,7 +231,9 @@ export async function createZone(canvas: HTMLCanvasElement): Promise<Zone> {
     x0: Math.min(...built.areas.map(a => a.bounds.x0)), x1: Math.max(...built.areas.map(a => a.bounds.x1)),
     z0: Math.min(...built.areas.map(a => a.bounds.z0)), z1: Math.max(...built.areas.map(a => a.bounds.z1)),
   });
-  const national = nationalView(ground, terrainMat, low, fog);
+  const farDebug = params.has('farDebug');
+  const farEnabled = !params.has('noFar') && params.get('far') !== '0';
+  const national = nationalView(ground, terrainMat, low, fog, farDebug, farEnabled);
   scene.add(national.group);
   const residentCells = [stream.near.cells, stream.mid.cells];
   const roadMaterial = terrainAir(lib.get('packed_dirt_road'), fog);
@@ -302,7 +304,20 @@ export async function createZone(canvas: HTMLCanvasElement): Promise<Zone> {
     volcano: { x: VOLCANO.x - ORIGIN.x, y: VOLCANO.height - ORIGIN.y, z: VOLCANO.z - ORIGIN.z },
   };
   // Debug only: the frame is built from these three layers, so a review can show and hide each one.
-  if (debug) Object.assign(win.elements!, { map, layers: { town: scene, far: national.group, near: stream.near.batch, mid: stream.mid.batch } });
+  if (debug || farDebug) Object.assign(win.elements!, {
+    map,
+    national,
+    get farStats() {
+      const r = renderer.info.render;
+      return {
+        ...national.farStats,
+        calls: r.calls,
+        triangles: r.triangles,
+      };
+    },
+    setFarEnabled: (v: boolean) => national.setFarEnabled(v),
+    layers: { town: scene, far: national.group, near: stream.near.batch, mid: stream.mid.batch },
+  });
   if (debug) Object.assign(map, { nationalForest, cover, landAir });
 
   // The town.

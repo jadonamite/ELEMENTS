@@ -1,4 +1,4 @@
-import { BatchedMesh, BoxGeometry, BufferAttribute, BufferGeometry, CircleGeometry, FogExp2, Frustum, Group, Matrix4, Mesh, MeshStandardMaterial, PlaneGeometry, Points, PointsMaterial, Quaternion, Sphere, Vector3, Vector4, type Material, type Camera } from 'three';
+import { BatchedMesh, BoxGeometry, BufferAttribute, BufferGeometry, CircleGeometry, FogExp2, Frustum, Group, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, Points, PointsMaterial, Quaternion, Sphere, Vector3, Vector4, type Material, type Camera } from 'three';
 import { CRATER, landCell, RIVER, riverAt, LAKE, MINE_LENGTH, minePointAt } from '../../../shared/src/world/ignis/ground.js';
 import { LEGACY_SINDR_ORIGIN as O, type Point3 } from '../../../shared/src/world/ignis/coordinates.js';
 import { FAR_SETTLEMENTS } from '../../../shared/src/world/ignis/far-settlements.js';
@@ -66,6 +66,14 @@ export interface NationalView {
   group: Group; sky: Mesh; ready: Promise<void>; tiles: number; visible: number;
   /** Draw objects and triangles the national view submitted for the last update. */
   stats: { calls: number; triangles: number };
+  farStats: {
+    totalMasses: number;
+    visibleWalls: number;
+    visibleRoofs: number;
+    farEnabled: boolean;
+    debug: boolean;
+  };
+  setFarEnabled(enabled: boolean): void;
   update(camera: Camera, resident?: readonly ReadonlyMap<string, { ix: number; iz: number }>[], isSettlementLoaded?: (id: string) => boolean): void; dispose(): void;
 }
 /**
@@ -74,7 +82,14 @@ export interface NationalView {
  * buffer and hide each other by distance alone. Far tiles are discarded inside resident cells so the two meshes of
  * the same ground never overlap.
  */
-export function nationalView(height: (x: number, z: number) => number, material: Material, low: boolean, fog: FogExp2): NationalView {
+export function nationalView(
+  height: (x: number, z: number) => number,
+  material: Material,
+  low: boolean,
+  fog: FogExp2,
+  farDebug = false,
+  farEnabled = true,
+): NationalView {
   const farMaterial = material.clone() as MeshStandardMaterial, reserved = Array.from({ length: 33 }, () => new Vector4());
   // Cloning a Material does not retain its shader callbacks.
   farMaterial.onBeforeCompile = material.onBeforeCompile;
@@ -132,21 +147,28 @@ export function nationalView(height: (x: number, z: number) => number, material:
   const plumeMat = plume.material as Material;
 
   // Far settlements: walls and roofs as BatchedMesh, lights as Points, smoke via createSmoke
-  const wallMat = terrainAir(new MeshStandardMaterial({ color: 0xc8c2b8, roughness: 0.85 }), fog);
+  // In debug mode (?farDebug): bright magenta, unshaded, ignoring fog
+  const wallMat = farDebug
+    ? new MeshBasicMaterial({ color: 0xff00ff, fog: false })
+    : terrainAir(new MeshStandardMaterial({ color: 0xe6e1d8, roughness: 0.65 }), fog);
   wallMat.name = 'far-settlement-walls';
-  const roofMat = terrainAir(new MeshStandardMaterial({ color: 0x5a5450, roughness: 0.75 }), fog);
+  const roofMat = farDebug
+    ? new MeshBasicMaterial({ color: 0xff00ff, fog: false })
+    : terrainAir(new MeshStandardMaterial({ color: 0x24201e, roughness: 0.85 }), fog);
   roofMat.name = 'far-settlement-roofs';
 
   const totalMasses = FAR_SETTLEMENTS.reduce((sum, s) => sum + s.masses.length, 0);
   const wallBatch = new BatchedMesh(totalMasses, totalMasses * 24, totalMasses * 36, wallMat);
   wallBatch.name = 'far-settlement-walls-batch';
   wallBatch.frustumCulled = false;
+  wallBatch.perObjectFrustumCulled = false;
   wallBatch.sortObjects = false;
   group.add(wallBatch);
 
   const roofBatch = new BatchedMesh(totalMasses, totalMasses * 18, totalMasses * 18, roofMat);
   roofBatch.name = 'far-settlement-roofs-batch';
   roofBatch.frustumCulled = false;
+  roofBatch.perObjectFrustumCulled = false;
   roofBatch.sortObjects = false;
   group.add(roofBatch);
 
@@ -192,12 +214,12 @@ export function nationalView(height: (x: number, z: number) => number, material:
     if (s.smoke.length > 0) {
       const sources = s.smoke.map(p => new Vector3(p.x - O.x, p.y - O.y, p.z - O.z));
       const smokeMesh = createSmoke(sources, 4, {
-        rise: 45,
-        drift: [16, 6],
-        size: [2.5, 18],
-        speed: 0.035,
-        opacity: 0.35,
-        color: 0x3a3532,
+        rise: 65,
+        drift: [15, 5],
+        size: [6, 26],
+        speed: 0.03,
+        opacity: 0.55,
+        color: 0x3d3936,
         lit: 0x6a3820,
       });
       smokeMesh.name = `far-smoke:${s.id}`;
@@ -218,17 +240,19 @@ export function nationalView(height: (x: number, z: number) => number, material:
   const lightsGeom = new BufferGeometry();
   lightsGeom.setAttribute('position', new BufferAttribute(lightPositions, 3));
   const lightsMat = new PointsMaterial({
-    color: 0xffb060,
-    size: 5,
+    color: farDebug ? 0xffffff : 0xffb855,
+    size: farDebug ? 24 : 7,
     sizeAttenuation: false,
     transparent: true,
-    opacity: 0,
+    opacity: farDebug ? 1.0 : 0,
     depthWrite: false,
+    depthTest: !farDebug,
+    fog: false,
   });
   const nightPoints = new Points(lightsGeom, lightsMat);
   nightPoints.frustumCulled = false;
   nightPoints.name = 'far-settlement-lights';
-  nightPoints.visible = false;
+  nightPoints.visible = farDebug;
   group.add(nightPoints);
 
   let tiles = 0, visible = 0, stopped = false;
@@ -269,7 +293,33 @@ export function nationalView(height: (x: number, z: number) => number, material:
       if (performance.now() - slice > 1.5) { await new Promise(resolve => setTimeout(resolve, 0)); slice = performance.now(); }
     }
   })();
-  return { group, sky, ready, stats, get tiles() { return tiles; }, get visible() { return visible; }, update(camera, resident, isSettlementLoaded) {
+  let farWallsShown = 0;
+  let farRoofsShown = 0;
+
+  const farStats = {
+    get totalMasses() { return totalMasses; },
+    get visibleWalls() { return farWallsShown; },
+    get visibleRoofs() { return farRoofsShown; },
+    get farEnabled() { return farEnabled; },
+    get debug() { return farDebug; },
+  };
+
+  return {
+    group,
+    sky,
+    ready,
+    stats,
+    farStats,
+    setFarEnabled(enabled: boolean) {
+      farEnabled = enabled;
+      wallBatch.visible = enabled;
+      roofBatch.visible = enabled;
+      nightPoints.visible = enabled;
+      for (const smoke of settlementSmoke.values()) smoke.visible = enabled;
+    },
+    get tiles() { return tiles; },
+    get visible() { return visible; },
+    update(camera, resident, isSettlementLoaded) {
     let count = 0;
     if (resident) for (const cells of resident) for (const cell of cells.values()) {
       if (count === reserved.length) break;
@@ -284,11 +334,14 @@ export function nationalView(height: (x: number, z: number) => number, material:
     });
 
     // Update far settlements handover visibility
-    let farWallsShown = 0;
-    let farRoofsShown = 0;
+    farWallsShown = 0;
+    farRoofsShown = 0;
+    wallBatch.visible = farEnabled;
+    roofBatch.visible = farEnabled;
+
     for (const s of FAR_SETTLEMENTS) {
       const loaded = isSettlementLoaded ? isSettlementLoaded(s.id) : false;
-      const show = !loaded;
+      const show = farEnabled && (farDebug || !loaded);
       const instances = settlementInstances.get(s.id);
       if (instances) {
         for (const inst of instances.walls) {
@@ -304,21 +357,35 @@ export function nationalView(height: (x: number, z: number) => number, material:
       if (smoke) smoke.visible = show;
     }
 
-    const night = nightness.value;
-    nightPoints.visible = night > 0.05;
-    if (nightPoints.visible) {
-      lightsMat.opacity = Math.min(1, night * 1.5);
+    if (farDebug) {
+      nightPoints.visible = farEnabled;
+      lightsMat.opacity = 1.0;
       const posAttr = lightsGeom.getAttribute('position') as BufferAttribute;
       let changed = false;
-      allLightPoints.forEach((item, i) => {
-        const loaded = isSettlementLoaded ? isSettlementLoaded(item.sId) : false;
-        const targetY = loaded ? -99999 : originalLightY[i]!;
-        if (posAttr.getY(i) !== targetY) {
-          posAttr.setY(i, targetY);
+      allLightPoints.forEach((_, i) => {
+        if (posAttr.getY(i) !== originalLightY[i]!) {
+          posAttr.setY(i, originalLightY[i]!);
           changed = true;
         }
       });
       if (changed) posAttr.needsUpdate = true;
+    } else {
+      const night = nightness.value;
+      nightPoints.visible = farEnabled && night > 0.05;
+      if (nightPoints.visible) {
+        lightsMat.opacity = Math.min(1, night * 1.5);
+        const posAttr = lightsGeom.getAttribute('position') as BufferAttribute;
+        let changed = false;
+        allLightPoints.forEach((item, i) => {
+          const loaded = isSettlementLoaded ? isSettlementLoaded(item.sId) : false;
+          const targetY = loaded ? -99999 : originalLightY[i]!;
+          if (posAttr.getY(i) !== targetY) {
+            posAttr.setY(i, targetY);
+            changed = true;
+          }
+        });
+        if (changed) posAttr.needsUpdate = true;
+      }
     }
 
     let fixedCalls = 0;
