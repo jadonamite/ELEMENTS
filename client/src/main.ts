@@ -1393,7 +1393,7 @@ async function main(): Promise<void> {
 
     const alive = fight.heroAlive;
     nationIntro?.update(rawDelta);
-    townEconomy?.update(rawDelta, controller.position);
+    townEconomy?.update(rawDelta, controller.position, alive);
     for (const action of alive ? input.takeActions() : []) {
       if (action !== 'dodge') {
         heldCalm = false;

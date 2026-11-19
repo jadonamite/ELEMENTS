@@ -280,9 +280,10 @@ export class TownEconomy {
     this.tradeWindow?.open(partnerId, partnerName);
   }
 
-  update(dt: number, hero: Vector3): void {
+  /** `standing` is false while the hero lies fallen: a body picks nothing up, not even its own drop beneath it. */
+  update(dt: number, hero: Vector3, standing: boolean): void {
     if (!this.enabled) return;
-    this.loot?.update(dt, hero);
+    this.loot?.update(dt, hero, standing);
 
     const places = placesFor(this.zone);
     const stall = places.stalls.find((s) => Math.hypot(hero.x - s.x, hero.z - s.z) < PLACE_REACH);
