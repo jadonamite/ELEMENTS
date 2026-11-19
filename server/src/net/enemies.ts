@@ -194,14 +194,19 @@ export class ServerEnemy {
     }
     const tune = this.tune;
     let quarry = this.target ? players.find(p => p.id === this.target && p.alive) ?? null : null;
+    let spotted = false;
     if (!quarry) {
       this.target = null;
       if (this.state !== 'return' && this.state !== 'idle' && this.state !== 'recoil') this.enter('idle');
       quarry = this.state === 'return' ? null : this.nearest(players, tune.notice);
       if (quarry) {
         this.target = quarry.id;
-        this.enter(this.kind === 'hound' ? 'notice' : 'chase', this.kind === 'hound' ? 1.3 : 0);
+        spotted = true;
       }
+    }
+    // A quarry starts the fight however it came: seen now, or set on it while resting (a gang sending it in).
+    if (quarry && (spotted || this.state === 'idle')) {
+      this.enter(this.kind === 'hound' ? 'notice' : 'chase', this.kind === 'hound' ? 1.3 : 0);
     }
     const fromHome = Math.hypot(this.x - this.home.x, this.z - this.home.z);
     if (quarry && fromHome > LEASH) {
