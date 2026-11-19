@@ -82,3 +82,14 @@ export function settlementCells(place: SettlementPrecinct): readonly string[] {
   }
   return keys;
 }
+
+/** Cells covering Sindr's city envelope. */
+export function sindrCells(): readonly string[] {
+  const keys: string[] = [];
+  const sindr = SETTLEMENTS.find(s => s.name === 'Sindr')!;
+  const reach = sindr.radius + 20;
+  for (let x = Math.floor((sindr.x - reach) / IGNIS.cellSize); x <= Math.floor((sindr.x + reach) / IGNIS.cellSize); x++) {
+    for (let z = Math.floor((sindr.z - reach) / IGNIS.cellSize); z <= Math.floor((sindr.z + reach) / IGNIS.cellSize); z++) keys.push(`${x}:${z}`);
+  }
+  return keys;
+}

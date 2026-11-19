@@ -7,7 +7,7 @@ import {
   rockGroupCells,
   type RockHouseGroup,
 } from '../../../shared/src/world/ignis/rock-houses.js';
-import { SETTLEMENT_PRECINCTS, settlementCells, type SettlementPrecinct } from '../../../shared/src/world/ignis/settlements.js';
+import { SETTLEMENT_PRECINCTS, settlementCells, sindrCells, type SettlementPrecinct } from '../../../shared/src/world/ignis/settlements.js';
 import { SETTLEMENT_SHRINE, shrineOfPrecinct } from '../../../shared/src/net/places.js';
 import { WorldBuilder, seeded, type Bucket, type Emitter } from './builder.js';
 import { createEmbers, createFires } from './effects.js';
@@ -26,7 +26,8 @@ interface Resident {
 
 type StreamOwner =
   | { kind: 'precinct'; id: string; place: SettlementPrecinct; cells: readonly string[] }
-  | { kind: 'rock-group'; id: string; group: RockHouseGroup; cells: readonly string[] };
+  | { kind: 'rock-group'; id: string; group: RockHouseGroup; cells: readonly string[] }
+  | { kind: 'sindr'; id: string; cells: readonly string[] };
 
 /** Places a settlement's scanned props (the shrine's brazier) from the zone's shared models. */
 export type SettlementProps = (placements: WorldBuilder['props'], into: Group) => Promise<void>;
@@ -51,6 +52,11 @@ export class SettlementStream {
       group,
       cells: rockGroupCells(group),
     })),
+    {
+      kind: 'sindr' as const,
+      id: 'ignis:settlement:sindr',
+      cells: sindrCells(),
+    },
   ];
   private lit: ReadonlySet<string> = new Set();
 
@@ -87,10 +93,30 @@ export class SettlementStream {
       const wanted = owner.cells.some(key => cells.has(key));
       if (wanted && !this.resident.has(owner.id)) {
         if (owner.kind === 'precinct') this.load(owner.place);
-        else this.loadRockGroup(owner.group);
+        else if (owner.kind === 'rock-group') this.loadRockGroup(owner.group);
+        else this.loadSindr(owner.id);
       }
       if (!wanted) this.unload(owner.id);
     }
+  }
+
+  isLoaded(id: string): boolean {
+    if (this.resident.has(id)) return true;
+    for (const key of this.resident.keys()) {
+      if (key === id || key.endsWith(`:${id}`) || id.endsWith(`:${key}`)) return true;
+    }
+    return false;
+  }
+
+  private loadSindr(id: string): void {
+    const group = new Group();
+    group.name = id;
+    this.resident.set(id, {
+      group,
+      colliders: [],
+      builder: new WorldBuilder({ low: this.low }),
+      lit: false,
+    });
   }
 
   updateCamera(camera: Camera): void {
