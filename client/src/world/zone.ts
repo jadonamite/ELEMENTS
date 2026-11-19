@@ -56,7 +56,7 @@ import { SettlementStream } from './settlements.js';
 import { NationalQuarryStream } from './national-quarry.js';
 import { NationalWaterworksStream } from './national-waterworks.js';
 import { nationalRoadChunks, nationalRoadMesh } from './national-roads.js';
-import { mineRoadMesh, nationalView, terrainAir } from './national-view.js';
+import { mineRoadMesh, nationalView, terrainAir, type NationalView } from './national-view.js';
 import { createLandMap } from './land-map.js';
 import { MINE_LENGTH, MINE_MAX_GRADE, minePointAt, VOLCANO, waterHeight } from '../../../shared/src/world/ignis/ground.js';
 import { LEGACY_SINDR_ORIGIN as ORIGIN } from '../../../shared/src/world/ignis/coordinates.js';
@@ -97,6 +97,8 @@ export interface Zone {
   sounds: { market: readonly Vector3[]; forge: readonly Vector3[] };
   /** What the ground is made of under feet at a spot; open land outside the town is ash and cinder. */
   surfaceAt(x: number, y: number, z: number): Surface;
+  /** Far terrain silhouette, crater, lake, sea and far settlements. */
+  national: NationalView;
   /** Inhabited precincts streamed along the road network. */
   settlements: SettlementStream;
   /** The point the shadows and the nearest lights follow, usually the hero. */
@@ -304,20 +306,29 @@ export async function createZone(canvas: HTMLCanvasElement): Promise<Zone> {
     volcano: { x: VOLCANO.x - ORIGIN.x, y: VOLCANO.height - ORIGIN.y, z: VOLCANO.z - ORIGIN.z },
   };
   // Debug only: the frame is built from these three layers, so a review can show and hide each one.
-  if (debug || farDebug) Object.assign(win.elements!, {
-    map,
-    national,
-    get farStats() {
-      const r = renderer.info.render;
-      return {
-        ...national.farStats,
-        calls: r.calls,
-        triangles: r.triangles,
-      };
-    },
-    setFarEnabled: (v: boolean) => national.setFarEnabled(v),
-    layers: { town: scene, far: national.group, near: stream.near.batch, mid: stream.mid.batch },
-  });
+  if (debug || farDebug) {
+    Object.assign(win.elements!, {
+      map,
+      national,
+      setFarEnabled: (v: boolean) => national.setFarEnabled(v),
+      layers: { town: scene, far: national.group, near: stream.near.batch, mid: stream.mid.batch },
+    });
+    Object.defineProperty(win.elements!, 'farStats', {
+      get() {
+        const r = renderer.info.render;
+        return {
+          totalMasses: national.farStats.totalMasses,
+          visibleWalls: national.farStats.visibleWalls,
+          visibleRoofs: national.farStats.visibleRoofs,
+          farEnabled: national.farStats.farEnabled,
+          debug: national.farStats.debug,
+          calls: r.calls,
+          triangles: r.triangles,
+        };
+      },
+      configurable: true,
+    });
+  }
   if (debug) Object.assign(map, { nationalForest, cover, landAir });
 
   // The town.
@@ -403,7 +414,7 @@ export async function createZone(canvas: HTMLCanvasElement): Promise<Zone> {
 
   return {
     scene, camera, renderer, clock, ready, posts: builder.posts, browse: builder.browse,
-    settlements,
+    national, settlements,
     surfaceAt: (x, y, z) => waterworks.surfaceAt(x, y, z) ?? quarry.surfaceAt(x, y, z) ?? settlements.surfaceAt(x, y, z) ?? builder.treads.at(x, y, z) ?? 'ash_cinder_ground',
     sounds: {
       market: [...builder.browse, ...builder.posts.filter(post => post.kind === 'keeper')].map(spot => new Vector3(spot.x, spot.y, spot.z)),
