@@ -610,12 +610,9 @@ export function setupApi(app: Application): void {
     }
   });
 
-  // A browser-run enemy fell: drop its loot where it lay. Development builds only.
+  // A browser-run enemy fell. It gives back what it held of this player's own drop, so only the caller's
+  // goods can move; new loot drops only in development builds, where browser kills are trusted.
   app.post('/api/economy/loot/fight', async (req: Request, res: Response) => {
-    if (!clientKillsAllowed()) {
-      res.status(403).json({ error: 'Kills are reported by the game server here' });
-      return;
-    }
     const accountId = await requireAccount(req, res);
     if (!accountId) return;
     if (heldByRoom(accountId, res)) return;
@@ -631,11 +628,14 @@ export function setupApi(app: Application): void {
       return;
     }
     try {
-      recordWin(accountId);
-      let releasedPiles: LootPile[] = [];
-      if (typeof enemyId === 'string' && enemyId) {
-        releasedPiles = releaseOutlawHold(localOutlawKey(accountId, enemyId), { x: numX, z: numZ }, accountId);
+      const releasedPiles: LootPile[] = typeof enemyId === 'string' && enemyId
+        ? releaseOutlawHold(localOutlawKey(accountId, enemyId), { x: numX, z: numZ }, accountId)
+        : [];
+      if (!clientKillsAllowed()) {
+        res.json({ pile: null, releasedPiles });
+        return;
       }
+      recordWin(accountId);
       const pile = dropFromClientKill({
         accountId,
         kind,

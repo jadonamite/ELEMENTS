@@ -57,7 +57,7 @@ import { NationalQuarryStream } from './national-quarry.js';
 import { NationalWaterworksStream } from './national-waterworks.js';
 import { nationalRoadChunks, nationalRoadMesh } from './national-roads.js';
 import { mineRoadMesh, nationalView, terrainAir } from './national-view.js';
-import { createLandMap } from './land-map.js';
+import { createLandMap, type LandMap } from './land-map.js';
 import { MINE_LENGTH, MINE_MAX_GRADE, minePointAt, VOLCANO, waterHeight } from '../../../shared/src/world/ignis/ground.js';
 import { LEGACY_SINDR_ORIGIN as ORIGIN } from '../../../shared/src/world/ignis/coordinates.js';
 import { waterAt } from '../../../shared/src/world/ignis/market-slice.js';
@@ -99,6 +99,8 @@ export interface Zone {
   surfaceAt(x: number, y: number, z: number): Surface;
   /** Inhabited precincts streamed along the road network. */
   settlements: SettlementStream;
+  /** The nation's baked ground, for the map. */
+  land: LandMap;
   /** The point the shadows and the nearest lights follow, usually the hero. */
   follow(point: Vector3): void;
   groundStep(controller: { position: Vector3; place(x: number, y: number, z: number): void }): boolean;
@@ -389,6 +391,7 @@ export async function createZone(canvas: HTMLCanvasElement): Promise<Zone> {
   return {
     scene, camera, renderer, clock, ready, posts: builder.posts, browse: builder.browse,
     settlements,
+    land: landMap,
     surfaceAt: (x, y, z) => waterworks.surfaceAt(x, y, z) ?? quarry.surfaceAt(x, y, z) ?? settlements.surfaceAt(x, y, z) ?? builder.treads.at(x, y, z) ?? 'ash_cinder_ground',
     sounds: {
       market: [...builder.browse, ...builder.posts.filter(post => post.kind === 'keeper')].map(spot => new Vector3(spot.x, spot.y, spot.z)),
