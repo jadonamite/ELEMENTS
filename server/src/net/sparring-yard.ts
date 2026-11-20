@@ -1,4 +1,5 @@
 import {
+  CLEARED_ENCOUNTER_CORPSE_SECONDS,
   SINDR_SPARRING_YARD,
   inSindrSparringYard,
 } from '@elements/shared';
@@ -32,7 +33,7 @@ export class ServerSparringYard {
     for (const id of this.activeYardIds) {
       const e = world.enemies.get(id);
       if (e && !e.alive && !this.deadTimers.has(id)) {
-        this.deadTimers.set(id, now + 12);
+        this.deadTimers.set(id, now + CLEARED_ENCOUNTER_CORPSE_SECONDS);
       }
     }
 
@@ -49,7 +50,7 @@ export class ServerSparringYard {
     for (const id of this.activeDuelIds) {
       const e = world.enemies.get(id);
       if (e && !e.alive && !this.deadTimers.has(id)) {
-        this.deadTimers.set(id, now + 12);
+        this.deadTimers.set(id, now + CLEARED_ENCOUNTER_CORPSE_SECONDS);
       }
     }
 

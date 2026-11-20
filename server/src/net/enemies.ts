@@ -112,6 +112,7 @@ export class ServerEnemy {
   /** The clip a strike plays, chosen when it starts. */
   clip = '';
   target: string | null = null;
+  lastAttacker: string | null = null;
   readonly history = new PoseHistory(1);
   private timer = 0;
   private length = 0;
@@ -138,6 +139,7 @@ export class ServerEnemy {
     if (!this.alive) return false;
     this.hp = Math.max(0, this.hp - damage);
     this.target = from;
+    this.lastAttacker = from;
     if (this.hp === 0) {
       this.state = 'dead';
       this.vx = 0;
@@ -176,6 +178,7 @@ export class ServerEnemy {
 
   challenge(targetPlayerId: string): void {
     this.target = targetPlayerId;
+    this.lastAttacker = null;
     this.enter('challenge');
   }
 

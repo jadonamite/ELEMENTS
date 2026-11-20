@@ -1,6 +1,8 @@
 import { DatabaseSync } from 'node:sqlite';
 import {
+  CLEARED_ENCOUNTER_CORPSE_SECONDS,
   inSindrStreets,
+  OUTLAW_CORPSE_SECONDS,
   sindrGuardDistance,
   standClear,
   standOff,
@@ -62,7 +64,7 @@ export class ServerStreetChallenges {
    */
   accept(playerId?: string): string[] {
     if (this.phase !== 'offered' || !this.challenger) return [];
-    if (playerId && this.targetPlayerId && playerId !== this.targetPlayerId) return [];
+    if (!playerId || !this.targetPlayerId || playerId !== this.targetPlayerId) return [];
 
     this.challenger.engage();
     this.phase = 'fighting';
@@ -108,12 +110,12 @@ export class ServerStreetChallenges {
     if (!target) {
       if (this.challenger?.alive) {
         this.challenger.flee();
-        this.deadTimers.set(this.challenger.id, now + 6);
+        this.deadTimers.set(this.challenger.id, now + OUTLAW_CORPSE_SECONDS);
       }
       for (const m of this.gangMates) {
         if (m.alive) {
           m.flee();
-          this.deadTimers.set(m.id, now + 6);
+          this.deadTimers.set(m.id, now + OUTLAW_CORPSE_SECONDS);
         }
       }
       this.challenger = null;
@@ -126,7 +128,7 @@ export class ServerStreetChallenges {
       if (!target.alive) {
         if (this.challenger?.alive) {
           this.challenger.flee();
-          this.deadTimers.set(this.challenger.id, now + 6);
+          this.deadTimers.set(this.challenger.id, now + OUTLAW_CORPSE_SECONDS);
         }
         this.challenger = null;
         this.gangMates = [];
@@ -142,10 +144,24 @@ export class ServerStreetChallenges {
         return notices;
       }
 
-      // If challenger was hit or engaged, brawl starts
-      if (challenger.hp < challenger.tune.maxHealth || challenger.state !== 'challenge') {
+      // Only the challenged player's own blow starts the brawl
+      if (challenger.lastAttacker === target.id) {
         const acceptNotices = this.accept(target.id);
         notices.push(...acceptNotices);
+        return notices;
+      }
+
+      // Any blow from someone else or leaving challenge state ends the offer
+      if (challenger.hp < challenger.tune.maxHealth || challenger.state !== 'challenge') {
+        if (challenger.alive) {
+          challenger.flee();
+          this.deadTimers.set(challenger.id, now + OUTLAW_CORPSE_SECONDS);
+        } else {
+          this.deadTimers.set(challenger.id, now + OUTLAW_CORPSE_SECONDS);
+        }
+        this.challenger = null;
+        this.gangMates = [];
+        this.reset(world, this.options.betweenWait, false);
         return notices;
       }
 
@@ -153,7 +169,7 @@ export class ServerStreetChallenges {
       if (dist > this.options.refuseDistance) {
         notices.push('You walk away. The challenge goes unanswered.');
         challenger.flee();
-        this.deadTimers.set(challenger.id, now + 6);
+        this.deadTimers.set(challenger.id, now + OUTLAW_CORPSE_SECONDS);
         this.challenger = null;
         this.gangMates = [];
         this.reset(world, this.options.betweenWait, false);
@@ -190,7 +206,7 @@ export class ServerStreetChallenges {
       if (allFighters.length > 0 && allFighters.every(f => !f.alive)) {
         notices.push('The street is yours. Take what they carried.');
         for (const f of allFighters) {
-          this.deadTimers.set(f.id, now + 12);
+          this.deadTimers.set(f.id, now + CLEARED_ENCOUNTER_CORPSE_SECONDS);
         }
         this.challenger = null;
         this.gangMates = [];

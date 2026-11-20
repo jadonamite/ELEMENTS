@@ -1,4 +1,5 @@
 import {
+  CLEARED_ENCOUNTER_CORPSE_SECONDS,
   type DayNightConfig,
   type RoadEncounter,
   RoadEncounterDecider,
@@ -47,7 +48,7 @@ export class ServerRoadEncounters {
       const living = [...this.activeEnemies].map(id => world.enemies.get(id)).filter(e => e && e.alive);
       if (living.length === 0) {
         for (const id of this.activeEnemies) {
-          if (!this.deadTimers.has(id)) this.deadTimers.set(id, now + 12);
+          if (!this.deadTimers.has(id)) this.deadTimers.set(id, now + CLEARED_ENCOUNTER_CORPSE_SECONDS);
         }
         this.activeSpot = null;
       }

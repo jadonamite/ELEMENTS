@@ -17,11 +17,15 @@ import {
   createRobberGang,
   createDeserterBand,
   evaluateDeserterAmbush,
+  DESERTER_CAMP,
   DESERTER_DEFAULTS,
   type DeserterTuning,
   recordPlayerDefeat,
   recordPlayerFled,
   GANG_DEFAULTS,
+  OUTLAW_CORPSE_SECONDS,
+  CLEARED_ENCOUNTER_CORPSE_SECONDS,
+  OUTLAW_FLEE_CAP_SECONDS,
   SINDR_HIDEOUT,
   LEGACY_SINDR_ORIGIN,
   inSindrStreets,
@@ -37,12 +41,24 @@ import type { ServerPlayer, ZoneWorld } from './world.js';
 import type { ZoneEconomy } from './zone-economy.js';
 
 const outlawTuning = (balance.monsters as Record<string, unknown>)?.outlaws as {
+  corpseSeconds?: number;
+  clearedCorpseSeconds?: number;
+  fleeCapSeconds?: number;
+  ambushCooldownSeconds?: number;
   robberGangs?: OutlawLimits;
   deserterBands?: DeserterTuning;
 } | undefined;
 
-export const DEFAULT_ROBBER_LIMITS: OutlawLimits = outlawTuning?.robberGangs ?? GANG_DEFAULTS;
-export const DEFAULT_DESERTER_TUNING: DeserterTuning = outlawTuning?.deserterBands ?? DESERTER_DEFAULTS;
+export const DEFAULT_ROBBER_LIMITS: OutlawLimits = {
+  ...GANG_DEFAULTS,
+  ...outlawTuning?.robberGangs,
+};
+export const DEFAULT_DESERTER_TUNING: DeserterTuning = {
+  ...DESERTER_DEFAULTS,
+  ...outlawTuning?.deserterBands,
+};
+
+export const DESERTER_CAMP_LOCATION = DEFAULT_DESERTER_TUNING.campLocation ?? DESERTER_CAMP;
 
 export function toSindrLocal(zone: string, pos: { x: number; y?: number; z: number }): Point3 {
   const region = nationalRegion(zone);
@@ -100,7 +116,7 @@ export class ServerOutlawBand {
       this.state = createDeserterBand(
         options?.id ?? 'sindr_road_deserters',
         options?.name ?? 'Slag Road Deserters',
-        options?.campLocation ?? { x: 200, z: 5 },
+        options?.campLocation ?? DESERTER_CAMP_LOCATION,
         this.deserterTuning,
       );
     }
@@ -208,7 +224,10 @@ export class ServerOutlawBand {
           if (member.state !== 'dead') {
             member.state = 'dead';
             member.health = 0;
-            this.deadTimers.set(member.id, 6);
+            const corpseSeconds = this.kind === 'robber'
+              ? (this.limits.corpseSeconds ?? outlawTuning?.corpseSeconds ?? OUTLAW_CORPSE_SECONDS)
+              : (this.deserterTuning?.corpseSeconds ?? outlawTuning?.corpseSeconds ?? OUTLAW_CORPSE_SECONDS);
+            this.deadTimers.set(member.id, corpseSeconds);
           }
         }
       }
@@ -236,12 +255,18 @@ export class ServerOutlawBand {
         }
         this.state.state = this.kind === 'robber' ? 'idle' : 'patrolling';
         if ('currentTargetId' in this.state) this.state.currentTargetId = null;
-        this.ambushCooldown = this.limits.ambushCooldownSeconds ?? 45;
+        const cooldownSeconds = this.kind === 'robber'
+          ? (this.limits.ambushCooldownSeconds ?? GANG_DEFAULTS.ambushCooldownSeconds ?? 45)
+          : (this.deserterTuning?.ambushCooldownSeconds ?? DESERTER_DEFAULTS.ambushCooldownSeconds ?? 45);
+        this.ambushCooldown = cooldownSeconds;
         this.activeEnemyIds.clear();
       } else if (aliveCount <= Math.ceil(this.state.members.length * 0.5) || healthFraction < fleeThreshold) {
         this.state.state = 'fleeing';
         this.fleeTimer = 0;
-        this.ambushCooldown = this.limits.ambushCooldownSeconds ?? 45;
+        const cooldownSeconds = this.kind === 'robber'
+          ? (this.limits.ambushCooldownSeconds ?? GANG_DEFAULTS.ambushCooldownSeconds ?? 45)
+          : (this.deserterTuning?.ambushCooldownSeconds ?? DESERTER_DEFAULTS.ambushCooldownSeconds ?? 45);
+        this.ambushCooldown = cooldownSeconds;
         for (const id of this.activeEnemyIds) {
           world.enemies.get(id)?.flee();
         }
@@ -275,7 +300,10 @@ export class ServerOutlawBand {
         }
       }
 
-      if (this.fleeTimer >= 15 || allFarOrDead) {
+      const fleeCap = this.kind === 'robber'
+        ? (this.limits.fleeCapSeconds ?? outlawTuning?.fleeCapSeconds ?? OUTLAW_FLEE_CAP_SECONDS)
+        : (this.deserterTuning?.fleeCapSeconds ?? outlawTuning?.fleeCapSeconds ?? OUTLAW_FLEE_CAP_SECONDS);
+      if (this.fleeTimer >= fleeCap || allFarOrDead) {
         for (const id of this.activeEnemyIds) {
           world.enemies.delete(id);
         }
@@ -420,7 +448,7 @@ export class ServerDeserterBand extends ServerOutlawBand {
   constructor(
     id = 'sindr_road_deserters',
     name = 'Slag Road Deserters',
-    campLocation = { x: 200, z: 5 },
+    campLocation = DESERTER_CAMP_LOCATION,
     tuning: DeserterTuning = DEFAULT_DESERTER_TUNING,
   ) {
     super('deserter', { id, name, campLocation, deserterTuning: tuning });

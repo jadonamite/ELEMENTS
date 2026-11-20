@@ -164,3 +164,43 @@ test('ServerStreetChallenges: third red flag in street brawl converts to bounty'
   assert.equal(standing.hasBounty, true);
 });
 
+test('ServerStreetChallenges: blow or accept from another player does not consent and ends the offer without flagging challenged player', () => {
+  const { db, world, econ, challenges } = setup();
+
+  createOrGetAccount('dev_faye');
+  const faye = world.join('session_f', { accountId: 'dev_faye', role: 'Shaper', element: 'IGNIS' }, 0);
+  // Faye is near sentry post at (91, -4) -> room x = -34, z = -4
+  faye.x = -34;
+  faye.z = -4;
+
+  createOrGetAccount('dev_george');
+  const george = world.join('session_g', { accountId: 'dev_george', role: 'Shaper', element: 'IGNIS' }, 0);
+  george.x = -32;
+  george.z = -4;
+
+  // Trigger challenge offer targeting Faye
+  challenges.update(0.2, 0.2, world, econ);
+  assert.equal(challenges.phase, 'offered');
+  assert.equal(challenges.targetPlayerId, faye.id);
+  const challenger = challenges.challenger!;
+  assert.ok(challenger);
+
+  // George attempts to accept Faye's challenge: must be rejected
+  const acceptResult = challenges.accept(george.id);
+  assert.deepEqual(acceptResult, []);
+  assert.equal(challenges.phase, 'offered');
+
+  // George strikes the challenger instead of Faye
+  challenger.wound(15, george.id);
+
+  // Updating the challenge: another player's blow ends the offer
+  challenges.update(0.1, 0.3, world, econ);
+  assert.equal(challenges.phase, 'waiting', 'Offer must end when third party strikes challenger');
+  assert.equal(challenges.targetPlayerId, null);
+
+  // Faye was never flagged because she did not consent
+  const fayeStanding = getStanding('dev_faye', db);
+  assert.equal(fayeStanding.redFlags, 0, 'Challenged player must not receive a red flag');
+});
+
+

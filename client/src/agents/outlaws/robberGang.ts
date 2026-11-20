@@ -99,7 +99,7 @@ export class ClientRobberGang {
       this.state.state = 'ambushing';
       this.state.currentTargetId = senses.playerCarry.accountId;
       this.spawnAmbush(senses.playerLocation);
-      this.onAlert?.(`Robbers strike from the alley shadows! (${decision.reason})`);
+      this.onAlert?.('Robbers strike from the alley shadows!');
     } else if (decision.action === 'flee' && this.state.state !== 'fleeing') {
       this.state.state = 'fleeing';
       for (const enemy of this.activeEnemies.values()) {
