@@ -238,7 +238,7 @@ export class ServerOutlawBand {
         if ('currentTargetId' in this.state) this.state.currentTargetId = null;
         this.ambushCooldown = this.limits.ambushCooldownSeconds ?? 45;
         this.activeEnemyIds.clear();
-      } else if (aliveCount <= 1 || healthFraction < fleeThreshold) {
+      } else if (aliveCount <= Math.ceil(this.state.members.length * 0.5) || healthFraction < fleeThreshold) {
         this.state.state = 'fleeing';
         this.fleeTimer = 0;
         this.ambushCooldown = this.limits.ambushCooldownSeconds ?? 45;

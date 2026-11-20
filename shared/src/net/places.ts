@@ -206,6 +206,23 @@ export const STREET_CHALLENGE = {
   guardSightRange: 25,
 };
 
+/** Sindr Master's Sparring Yard location, triggers, and spawns. */
+export const SINDR_SPARRING_YARD = {
+  center: { x: 124, z: -36 },
+  enterRadius: 12,
+  leaveRadius: 24,
+  spawns: [
+    { id: 'yard_brawler', kind: 'brawler' as const, x: 121, z: -38, hp: 100 },
+    { id: 'yard_armed', kind: 'armed' as const, x: 127, z: -34, hp: 110 },
+  ],
+  notice: "Master's Sparring Yard: Defeat the challengers! (K: summon partner)",
+};
+
+/** True when (x, z) in Sindr coords is inside the Master's Sparring Yard. */
+export function inSindrSparringYard(x: number, z: number): boolean {
+  return Math.hypot(x - SINDR_SPARRING_YARD.center.x, z - SINDR_SPARRING_YARD.center.z) < SINDR_SPARRING_YARD.enterRadius;
+}
+
 export interface CollisionBox {
   id: string;
   x: number;

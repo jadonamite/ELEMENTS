@@ -9,6 +9,7 @@ import { SNAPSHOT_RATE } from '../net/constants.js';
 import { isGuest } from '../net/money.js';
 import { ServerDeserterBand, ServerRobberGang } from '../net/outlaws.js';
 import { ServerRoadEncounters } from '../net/road-encounters.js';
+import { ServerSparringYard } from '../net/sparring-yard.js';
 import { ServerStreetChallenges } from '../net/street-challenges.js';
 import { closeZone, enterRoom, leaveRoom, openZone } from '../net/presence.js';
 import { OPEN_TIER, ServerPlayer, ZoneWorld, type Identity, type WorldEvent } from '../net/world.js';
@@ -84,6 +85,7 @@ export class ZoneRoom extends Room {
   outlaws?: ServerRobberGang;
   deserters?: ServerDeserterBand;
   streetChallenges?: ServerStreetChallenges;
+  sparringYard?: ServerSparringYard;
   roadEncounters?: ServerRoadEncounters;
   clockMinute = 4;
   clockSpeed = 1;
@@ -108,6 +110,7 @@ export class ZoneRoom extends Room {
       this.streetChallenges = new ServerStreetChallenges(
         typeof options?.streetWait === 'number' ? { firstWait: options.streetWait } : {},
       );
+      this.sparringYard = new ServerSparringYard();
     }
     if (nationalRegion(zone)) {
       this.roadEncounters = new ServerRoadEncounters();
@@ -126,7 +129,9 @@ export class ZoneRoom extends Room {
       this.clockMinute = dayNight.startMinute;
     }
     openZone(zone);
-    void this.setMetadata({ zone });
+    if ((this as unknown as { _listing?: unknown })._listing) {
+      void this.setMetadata({ zone });
+    }
 
     let sinceSnap = 0;
     let sincePiles = 0;
@@ -152,6 +157,12 @@ export class ZoneRoom extends Room {
       }
       if (this.streetChallenges) {
         const notices = this.streetChallenges.update(dt, this.now(), this.world, this.economy);
+        for (const text of notices) {
+          this.broadcast('notice', { text });
+        }
+      }
+      if (this.sparringYard) {
+        const notices = this.sparringYard.update(dt, this.now(), this.world);
         for (const text of notices) {
           this.broadcast('notice', { text });
         }
@@ -332,6 +343,16 @@ export class ZoneRoom extends Room {
       }
     });
 
+    this.onMessage('duel', (client: Client) => {
+      const player = this.world.players.get(client.sessionId);
+      if (!player || !this.sparringYard) return;
+      const res = this.sparringYard.spawnDuel(player, this.world);
+      if (res) {
+        client.send('duel_partner', { enemyId: res.enemy.id });
+        this.broadcast('notice', { text: res.notice });
+      }
+    });
+
     // Outside production a test may place its player anywhere once.
     this.onMessage('warp', (client: Client) => {
       if (guestsAllowed()) this.world.players.get(client.sessionId)?.allowTestWarp(1);
@@ -461,6 +482,7 @@ export class ZoneRoom extends Room {
     this.outlaws?.despawn(this.world);
     this.deserters?.despawn(this.world);
     this.streetChallenges?.despawn(this.world);
+    this.sparringYard?.despawn(this.world);
     this.roadEncounters?.despawn(this.world);
     this.economy.dispose();
     closeZone(this.world.zone);

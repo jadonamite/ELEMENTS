@@ -52,6 +52,8 @@ export interface OnlineGame {
   onNotice?: ((text: string) => void) | undefined;
   /** A street brawl started (e.g. hero accepted street challenge): draws weapon. */
   onBrawlStart?: (() => void) | undefined;
+  /** Server spawned a duel partner for the player. */
+  onDuelPartner?: ((enemyId: string) => void) | undefined;
   /** The server's fighting tier for this player, sent on joining. */
   onTier?: ((tier: number) => void) | undefined;
   /** The shrines this player has lit, as the server holds them. */
@@ -153,6 +155,12 @@ export class OnlineSession {
       if (typeof zone === 'string') void this.jump(zone);
     });
     this.on('left', (m) => this.dropPlayer((m as { id: string }).id));
+    this.on('duel_partner', (m) => {
+      const enemyId = (m as { enemyId?: unknown }).enemyId;
+      if (typeof enemyId === 'string') {
+        this.game.onDuelPartner?.(enemyId);
+      }
+    });
     this.on('notice', (m) => {
       const text = (m as { text?: unknown }).text;
       if (typeof text === 'string') {
@@ -498,6 +506,11 @@ export class OnlineSession {
   /** Accepts an offered street challenge. */
   acceptChallenge(enemyId?: string): void {
     if (this.ready && !this.pending) this.link.send('challenge_accept', { enemyId });
+  }
+
+  /** Requests a sparring partner duel from the server. */
+  requestDuel(): void {
+    if (this.ready && !this.pending) this.link.send('duel', {});
   }
 
   private applySnapshot(s: SnapMsg): void {

@@ -226,8 +226,10 @@ async function main(): Promise<void> {
   cleanup.push(() => consent.dispose());
   let lifeSystem: SindrLifeSystem | null = null;
   let townEconomy: TownEconomy | null = null;
+  let remoteLock: NetEnemy | null = null;
+  let pendingDuelLock: string | null = null;
   // Debug builds expose the live objects for frame sampling.
-  if (fps) Object.assign(window, { elements: { ...(window as unknown as { elements?: object }).elements, hero, controller, camera, renderer, shoulderCamera, input, get economy() { return townEconomy; }, clock: zone?.clock, surfaceAt: zone?.surfaceAt, sounds: zone?.sounds, get life() { return lifeSystem; }, get hud() { return fightHud; }, get slowMotion() { return slowMotion; }, get fight() { return fight; }, get combat() { return combat; }, get sword() { return sword; }, get bending() { return bending; }, get setFightingStyle() { return setFightingStyle; }, locomotion: { get turnInPlace() { return turnInPlace; }, set turnInPlace(v: boolean) { turnInPlace = v; } } } });
+  if (fps) Object.assign(window, { elements: { ...(window as unknown as { elements?: object }).elements, hero, controller, camera, renderer, shoulderCamera, input, get remoteLock() { return remoteLock; }, get economy() { return townEconomy; }, clock: zone?.clock, surfaceAt: zone?.surfaceAt, sounds: zone?.sounds, get life() { return lifeSystem; }, get hud() { return fightHud; }, get slowMotion() { return slowMotion; }, get fight() { return fight; }, get combat() { return combat; }, get sword() { return sword; }, get bending() { return bending; }, get setFightingStyle() { return setFightingStyle; }, locomotion: { get turnInPlace() { return turnInPlace; }, set turnInPlace(v: boolean) { turnInPlace = v; } } } });
   if (fps) cleanup.push(() => fps.dispose());
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -325,7 +327,6 @@ async function main(): Promise<void> {
   let lockedEnemy: Enemy | null = null;
   let onlineSession: OnlineSession | null = null;
   let activeDropTarget: WaypointDropTarget | null = null;
-  let remoteLock: NetEnemy | null = null;
   /** A 90° step in place: standing, the camera swings past this and the body turns to follow it. */
   let turnStep: { clip: 'turn_l' | 'turn_r'; from: number; to: number; startedAt: number; span: number } | null = null;
   let turnReadyAt = 0;
@@ -555,7 +556,11 @@ async function main(): Promise<void> {
   };
 
   input.onDuelToggle = () => {
-    if (playingOnline) return;
+    if (playingOnline) {
+      if (onlineSession) onlineSession.requestDuel();
+      else notice('Connecting to world server...');
+      return;
+    }
     if (!fight.villainsReady) { notice('No challenger is ready yet.'); return; }
     const fwd = new Vector3(Math.sin(controller.facing), 0, Math.cos(controller.facing));
     const spawnPos = controller.position.clone().addScaledVector(fwd, 4.0);
@@ -1299,6 +1304,15 @@ async function main(): Promise<void> {
       onStatus: status,
       onNotice: notice,
       onBrawlStart: () => { if (fightingStyle === 'weapon' && !sword.engaged) sword.draw(true); },
+      onDuelPartner: (enemyId) => {
+        pendingDuelLock = enemyId;
+        const foe = onlineSession?.enemies.get(enemyId);
+        if (foe) {
+          remoteLock = foe;
+          shoulderCamera.lockTarget = foe.model.position;
+          pendingDuelLock = null;
+        }
+      },
       onTier: applyTier,
       onOutfit: (outfit) => { void hero.switchOutfit(parseOutfit(outfit)); },
       onShrines: (lit) => shrineState.setOnlineLit(lit),
@@ -1414,7 +1428,15 @@ async function main(): Promise<void> {
     if (lockedEnemy && !lockedEnemy.alive) {
       lockedEnemy = fight.findLockTarget(controller.position, null);
     }
-    if (remoteLock && remoteLock.view.hp <= 0) remoteLock = null;
+    if (pendingDuelLock && onlineSession) {
+      const foe = onlineSession.enemies.get(pendingDuelLock);
+      if (foe) {
+        remoteLock = foe;
+        shoulderCamera.lockTarget = foe.model.position;
+        pendingDuelLock = null;
+      }
+    }
+    if (remoteLock && (remoteLock.view.hp <= 0 || remoteLock.model.position.distanceTo(controller.position) > 30)) remoteLock = null;
     shoulderCamera.lockTarget = remoteLock?.model.position ?? lockedEnemy?.controller.position ?? null;
 
     const alive = fight.heroAlive;
