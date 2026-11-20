@@ -8,6 +8,7 @@ import { balance } from '../net/balance.js';
 import { SNAPSHOT_RATE } from '../net/constants.js';
 import { isGuest } from '../net/money.js';
 import { ServerDeserterBand, ServerRobberGang } from '../net/outlaws.js';
+import { ServerRoadEncounters } from '../net/road-encounters.js';
 import { ServerStreetChallenges } from '../net/street-challenges.js';
 import { closeZone, enterRoom, leaveRoom, openZone } from '../net/presence.js';
 import { OPEN_TIER, ServerPlayer, ZoneWorld, type Identity, type WorldEvent } from '../net/world.js';
@@ -83,6 +84,7 @@ export class ZoneRoom extends Room {
   outlaws?: ServerRobberGang;
   deserters?: ServerDeserterBand;
   streetChallenges?: ServerStreetChallenges;
+  roadEncounters?: ServerRoadEncounters;
   clockMinute = 4;
   clockSpeed = 1;
   private started = 0;
@@ -106,6 +108,9 @@ export class ZoneRoom extends Room {
       this.streetChallenges = new ServerStreetChallenges(
         typeof options?.streetWait === 'number' ? { firstWait: options.streetWait } : {},
       );
+    }
+    if (nationalRegion(zone)) {
+      this.roadEncounters = new ServerRoadEncounters();
     }
     const dayNight = balance.world.dayNight;
     this.clockSpeed = typeof options?.speed === 'number' ? options.speed : 1;
@@ -147,6 +152,12 @@ export class ZoneRoom extends Room {
       }
       if (this.streetChallenges) {
         const notices = this.streetChallenges.update(dt, this.now(), this.world, this.economy);
+        for (const text of notices) {
+          this.broadcast('notice', { text });
+        }
+      }
+      if (this.roadEncounters) {
+        const notices = this.roadEncounters.update(dt, this.now(), this.world, this.clockMinute);
         for (const text of notices) {
           this.broadcast('notice', { text });
         }
@@ -323,7 +334,7 @@ export class ZoneRoom extends Room {
 
     // Outside production a test may place its player anywhere once.
     this.onMessage('warp', (client: Client) => {
-      if (guestsAllowed()) this.world.players.get(client.sessionId)?.allowWarp(1);
+      if (guestsAllowed()) this.world.players.get(client.sessionId)?.allowTestWarp(1);
     });
 
     this.onMessage('chat', (client: Client, message: { text?: unknown }) => {
@@ -450,6 +461,7 @@ export class ZoneRoom extends Room {
     this.outlaws?.despawn(this.world);
     this.deserters?.despawn(this.world);
     this.streetChallenges?.despawn(this.world);
+    this.roadEncounters?.despawn(this.world);
     this.economy.dispose();
     closeZone(this.world.zone);
   }

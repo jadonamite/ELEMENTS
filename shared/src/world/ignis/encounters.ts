@@ -86,3 +86,64 @@ export function encounterNotice(kind: RoadEncounterKind): string {
   if (kind === 'hounds') return 'Ember hounds are stalking the road.';
   return kind === 'robber' ? 'Robbers block the road.' : 'Deserters break cover.';
 }
+
+export interface ActiveRoadEncounter {
+  spot: RoadEncounter;
+  spawns: RoadEncounterSpawn[];
+  notice: string;
+}
+
+/** Shared trigger rule for road encounters: proximity (26m), ambush odds, re-arming, no fight active. */
+export class RoadEncounterDecider {
+  private readonly visited = new Map<string, number>();
+
+  updateRearm(elapsed: number, heroX: number, heroZ: number): void {
+    for (const spot of NATIONAL_ENCOUNTERS) {
+      const last = this.visited.get(spot.id);
+      if (last !== undefined && elapsed - last > 180 && Math.hypot(heroX - spot.x, heroZ - spot.z) > 250) {
+        this.visited.delete(spot.id);
+      }
+    }
+  }
+
+  evaluate(
+    elapsed: number,
+    heroX: number,
+    heroZ: number,
+    nightness: number,
+    inFight: boolean,
+    ambushMode: string | null = null,
+    rng: () => number = Math.random,
+  ): ActiveRoadEncounter | null {
+    this.updateRearm(elapsed, heroX, heroZ);
+    if (inFight || ambushMode === 'off') return null;
+
+    for (const spot of NATIONAL_ENCOUNTERS) {
+      if (this.visited.has(spot.id)) continue;
+      if (Math.hypot(heroX - spot.x, heroZ - spot.z) > 26) continue;
+
+      this.visited.set(spot.id, elapsed);
+      const chance = encounterAmbushChance(spot.kind, nightness);
+      if (ambushMode !== 'always' && rng() > chance) continue;
+
+      return {
+        spot,
+        spawns: encounterSpawns(spot),
+        notice: encounterNotice(spot.kind),
+      };
+    }
+    return null;
+  }
+
+  isVisited(spotId: string): boolean {
+    return this.visited.has(spotId);
+  }
+
+  markVisited(spotId: string, elapsed: number): void {
+    this.visited.set(spotId, elapsed);
+  }
+
+  reset(): void {
+    this.visited.clear();
+  }
+}

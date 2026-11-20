@@ -4,6 +4,7 @@ import { NATIONAL_ENCOUNTERS, encounterSpawns } from '@elements/shared';
 import { layoutFor } from '../src/net/zones.js';
 import { KINDS } from '../src/net/enemies.js';
 import { killerFor } from '../src/net/money.js';
+import { ServerRoadEncounters } from '../src/net/road-encounters.js';
 import { ZoneWorld } from '../src/net/world.js';
 
 test('Step 1: deserter kind exists in server KINDS with balance.json tuning', () => {
@@ -15,23 +16,40 @@ test('Step 1: deserter kind exists in server KINDS with balance.json tuning', ()
   assert.ok(d.attacks.includes('heavy_1'), 'deserter has heavy_1 attack');
 });
 
-test('Step 1: national region layout spawns road encounters in room coordinates', () => {
-  // Region ignis:region:1:4:0 holds fort:0, fort:1, fort:2, fort:3
+test('Step 1: national region layout starts without standing garrisons', () => {
   const layout = layoutFor('ignis:region:1:4:0');
-  assert.ok(layout.enemies.length > 0, 'region room spawns enemies for encounters inside it');
+  assert.equal(layout.enemies.length, 0, 'region room has no standing garrisons at start');
+});
 
-  // Verify enemy IDs and kinds correspond to the encounters
-  const kinds = new Set(layout.enemies.map(e => e.kind));
-  assert.ok(kinds.has('robber'), 'spawns robber enemies');
-  assert.ok(kinds.has('deserter'), 'spawns deserter enemies');
+test('Step 1: road encounter triggers dynamically when traveller approaches spot in region room', () => {
+  const encounters = new ServerRoadEncounters();
+  const world = new ZoneWorld('ignis:region:3:4:0');
 
-  // World initializes with these enemies and steps them
-  const world = new ZoneWorld('ignis:region:1:4:0');
-  assert.equal(world.enemies.size, layout.enemies.length);
+  // Before player joins: no enemies
+  assert.equal(world.enemies.size, 0);
+
+  const player = world.join('sess_traveller', { accountId: 'traveller_1', role: 'Shaper', element: 'IGNIS' }, 0);
+  // fort:7 spot is in SPAWN_REGION at global (6427.05, 8933.81); region origin (7000, 400, 9000) -> room pos (-572.95, -66.19)
+  player.x = -572.95;
+  player.z = -66.19;
+
+  // Approach spot at night: encounter triggers, spawns 3 enemies, outputs notice
+  const notices = encounters.update(1.0, 1.0, world, 18, undefined, () => 0.1);
+  assert.ok(notices.some((n: string) => n.includes('Deserters break cover')));
+  assert.equal(world.enemies.size, 3, 'spawns 3 enemies in room coordinates');
+
   for (const enemy of world.enemies.values()) {
-    assert.ok(enemy.tune, `enemy ${enemy.id} has valid tuning`);
-    assert.ok(enemy.hp > 0, `enemy ${enemy.id} starts alive`);
+    assert.equal(enemy.target, player.id);
+    assert.equal(enemy.state, 'chase');
+    assert.ok(enemy.hp > 0);
   }
+
+  // Defeating all enemies clears active encounter
+  for (const enemy of world.enemies.values()) enemy.wound(999, player.id);
+  encounters.update(0.1, 1.1, world, 18);
+  // Enemies marked with dead timer, cleaned up after corpse expiry
+  encounters.update(13.0, 15.0, world, 18);
+  assert.equal(world.enemies.size, 0, 'enemies cleared after fight ends');
 });
 
 test('Step 1: a deserter killing a player holds the drop under an outlaw key', () => {
