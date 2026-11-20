@@ -105,7 +105,7 @@ export class ServerStreetChallenges {
     }
 
     const target = this.targetPlayerId ? world.players.get(this.targetPlayerId) : null;
-    if (!target || !target.alive) {
+    if (!target) {
       if (this.challenger?.alive) {
         this.challenger.flee();
         this.deadTimers.set(this.challenger.id, now + 6);
@@ -123,6 +123,17 @@ export class ServerStreetChallenges {
     }
 
     if (this.phase === 'offered') {
+      if (!target.alive) {
+        if (this.challenger?.alive) {
+          this.challenger.flee();
+          this.deadTimers.set(this.challenger.id, now + 6);
+        }
+        this.challenger = null;
+        this.gangMates = [];
+        this.reset(world, this.options.betweenWait, false);
+        return notices;
+      }
+
       const challenger = this.challenger;
       if (!challenger || !challenger.alive) {
         this.challenger = null;

@@ -60,7 +60,7 @@ import { ClientDeserterBand } from './agents/outlaws/deserterBand.js';
 import type { OutlawSenses } from '../../shared/src/agents/types.js';
 import type { Quarry } from './enemy.js';
 import { CombatSpace } from './attacks/space.js';
-import { hasGameServer } from './auth/server-api.js';
+import { shouldPlayOnline } from './auth/server-api.js';
 import type { OnlineSession } from './net/online.js';
 import { ShrineState } from './shrine-state.js';
 import type { WaypointDropTarget } from './story/waypoint-marker.js';
@@ -192,8 +192,8 @@ async function main(): Promise<void> {
   /** Set once the fight exists, so a Drawing result arriving later updates the style too. */
   let refreshStyle: (() => void) | null = null;
   // Test flags: ?element=AQUES picks the element, ?dim (or ?hush) plays a Dim, ?tier=N sets the tier (default 5: every move open, no extra strength).
-  // Online, the server owns every enemy: no local spawns that other players can't see.
-  const playingOnline = hasGameServer() && params.has('online');
+  // Online play is the default when a game server exists and the player is signed in; ?offline keeps browser fights.
+  const playingOnline = shouldPlayOnline(params);
   const tier = Math.max(1, Math.min(7, Number(params.get('tier')) || 5));
   /** The element a Hush's shards carry; a Shaper's own element otherwise. */
   let kitElement: Element = 'IGNIS';

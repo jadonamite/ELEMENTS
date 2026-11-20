@@ -123,12 +123,7 @@ export class OpeningFlow {
       return;
     }
 
-    const saved = getStoredDrawing();
-    if (saved && getGuestTicket()) {
-      this.close(saved);
-      return;
-    }
-    this.proceedAfterLogin();
+    this.renderLoginStep();
   }
 
   private async attemptSessionResume(token: string): Promise<void> {
