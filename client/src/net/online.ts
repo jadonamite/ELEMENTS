@@ -50,6 +50,8 @@ export interface OnlineGame {
   onStamina?: ((current: number, cap: number, windedFor: number) => void) | undefined;
   onStatus?: ((text: string) => void) | undefined;
   onNotice?: ((text: string) => void) | undefined;
+  /** A street brawl started (e.g. hero accepted street challenge): draws weapon. */
+  onBrawlStart?: (() => void) | undefined;
   /** The server's fighting tier for this player, sent on joining. */
   onTier?: ((tier: number) => void) | undefined;
   /** The shrines this player has lit, as the server holds them. */
@@ -74,6 +76,7 @@ export interface OnlineOptions {
   forcedCarry?: number | undefined;
   night?: number | undefined;
   clock?: number | undefined;
+  streetWait?: number | undefined;
 }
 
 /** Live link between this browser and its zone on the game server. */
@@ -154,6 +157,9 @@ export class OnlineSession {
       const text = (m as { text?: unknown }).text;
       if (typeof text === 'string') {
         this.notices.push(text);
+        if (text.includes('Brawling in the street breaks the law')) {
+          this.game.onBrawlStart?.();
+        }
         this.game.onNotice?.(text) ?? this.game.onStatus?.(text);
       }
     });
@@ -236,6 +242,7 @@ export class OnlineSession {
         forcedCarry: opts.forcedCarry,
         night: opts.night,
         clock: opts.clock,
+        streetWait: opts.streetWait,
       },
       opts.token,
       { delay: opts.lag ?? 0 },
@@ -486,6 +493,11 @@ export class OnlineSession {
   warp(): void {
     this.link.send('warp', {});
     this.lastSent.set(NaN, NaN, NaN);
+  }
+
+  /** Accepts an offered street challenge. */
+  acceptChallenge(enemyId?: string): void {
+    if (this.ready && !this.pending) this.link.send('challenge_accept', { enemyId });
   }
 
   private applySnapshot(s: SnapMsg): void {

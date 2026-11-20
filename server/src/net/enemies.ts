@@ -94,7 +94,7 @@ export const KINDS: Record<EnemyKind, KindTuning> = {
 const LEASH = 30;
 const wrap = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
 
-export type EnemyState = 'idle' | 'notice' | 'stalk' | 'chase' | 'charge' | 'strike' | 'recoil' | 'return' | 'flee' | 'dead';
+export type EnemyState = 'idle' | 'notice' | 'stalk' | 'chase' | 'charge' | 'strike' | 'recoil' | 'return' | 'flee' | 'challenge' | 'dead';
 
 /** An enemy the server moves and keeps the health of. Clients only draw it. */
 export class ServerEnemy {
@@ -174,6 +174,21 @@ export class ServerEnemy {
     if (this.alive) this.enter('flee');
   }
 
+  challenge(targetPlayerId: string): void {
+    this.target = targetPlayerId;
+    this.enter('challenge');
+  }
+
+  engage(): void {
+    if (this.state === 'challenge') {
+      this.enter('chase');
+    }
+  }
+
+  get challenging(): boolean {
+    return this.state === 'challenge';
+  }
+
   /** Moves toward (tx, tz) at `speed`, stopping at the point. */
   head(tx: number, tz: number, speed: number, dt: number): void {
     const dx = tx - this.x;
@@ -203,7 +218,7 @@ export class ServerEnemy {
     let spotted = false;
     if (!quarry) {
       this.target = null;
-      if (this.state !== 'return' && this.state !== 'idle' && this.state !== 'recoil') this.enter('idle');
+      if (this.state !== 'return' && this.state !== 'idle' && this.state !== 'recoil' && this.state !== 'challenge') this.enter('idle');
       quarry = this.state === 'return' ? null : this.nearest(players, tune.notice);
       if (quarry) {
         this.target = quarry.id;
@@ -215,7 +230,7 @@ export class ServerEnemy {
       this.enter(this.kind === 'hound' ? 'notice' : 'chase', this.kind === 'hound' ? 1.3 : 0);
     }
     const fromHome = Math.hypot(this.x - this.home.x, this.z - this.home.z);
-    if (quarry && fromHome > LEASH) {
+    if (quarry && this.state !== 'challenge' && fromHome > LEASH) {
       this.target = null;
       quarry = null;
       this.enter('return');
@@ -226,6 +241,16 @@ export class ServerEnemy {
 
     switch (this.state) {
       case 'idle':
+        break;
+      case 'challenge':
+        if (!quarry) break;
+        if (dist > 3.5) {
+          this.head(quarry.x, quarry.z, tune.walk, dt);
+        } else {
+          this.vx = 0;
+          this.vz = 0;
+          this.facing = Math.atan2(dx, dz);
+        }
         break;
       case 'return':
         this.head(this.home.x, this.home.z, tune.walk * 1.5, dt);

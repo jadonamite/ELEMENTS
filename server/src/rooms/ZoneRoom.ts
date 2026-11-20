@@ -8,6 +8,7 @@ import { balance } from '../net/balance.js';
 import { SNAPSHOT_RATE } from '../net/constants.js';
 import { isGuest } from '../net/money.js';
 import { ServerDeserterBand, ServerRobberGang } from '../net/outlaws.js';
+import { ServerStreetChallenges } from '../net/street-challenges.js';
 import { closeZone, enterRoom, leaveRoom, openZone } from '../net/presence.js';
 import { OPEN_TIER, ServerPlayer, ZoneWorld, type Identity, type WorldEvent } from '../net/world.js';
 import { ZoneEconomy, type EconEvent } from '../net/zone-economy.js';
@@ -81,6 +82,7 @@ export class ZoneRoom extends Room {
   economy!: ZoneEconomy;
   outlaws?: ServerRobberGang;
   deserters?: ServerDeserterBand;
+  streetChallenges?: ServerStreetChallenges;
   clockMinute = 4;
   clockSpeed = 1;
   private started = 0;
@@ -93,7 +95,7 @@ export class ZoneRoom extends Room {
     return this.world && nationalRegion(this.world.zone) ? performance.now() / 1000 : (performance.now() - this.started) / 1000;
   }
 
-  override onCreate(options: { zone?: string; minute?: number; clock?: number; night?: number; speed?: number }): void {
+  override onCreate(options: { zone?: string; minute?: number; clock?: number; night?: number; speed?: number; streetWait?: number }): void {
     this.started = performance.now();
     const zone = typeof options?.zone === 'string' ? options.zone : 'arena';
     this.world = new ZoneWorld(zone);
@@ -101,6 +103,9 @@ export class ZoneRoom extends Room {
     if (zone === 'sindr' || zone === SPAWN_REGION) {
       this.outlaws = new ServerRobberGang();
       this.deserters = new ServerDeserterBand();
+      this.streetChallenges = new ServerStreetChallenges(
+        typeof options?.streetWait === 'number' ? { firstWait: options.streetWait } : {},
+      );
     }
     const dayNight = balance.world.dayNight;
     this.clockSpeed = typeof options?.speed === 'number' ? options.speed : 1;
@@ -136,6 +141,12 @@ export class ZoneRoom extends Room {
       }
       if (this.deserters) {
         const notices = this.deserters.update(dt, this.now(), this.world, this.economy, this.clockMinute);
+        for (const text of notices) {
+          this.broadcast('notice', { text });
+        }
+      }
+      if (this.streetChallenges) {
+        const notices = this.streetChallenges.update(dt, this.now(), this.world, this.economy);
         for (const text of notices) {
           this.broadcast('notice', { text });
         }
@@ -301,6 +312,15 @@ export class ZoneRoom extends Room {
       if (typeof c === 'number' && Number.isFinite(c)) client.send('pong', { c, t: this.now() });
     });
 
+    this.onMessage('challenge_accept', (client: Client) => {
+      if (this.streetChallenges) {
+        const notices = this.streetChallenges.accept(client.sessionId);
+        for (const text of notices) {
+          this.broadcast('notice', { text });
+        }
+      }
+    });
+
     // Outside production a test may place its player anywhere once.
     this.onMessage('warp', (client: Client) => {
       if (guestsAllowed()) this.world.players.get(client.sessionId)?.allowWarp(1);
@@ -429,6 +449,7 @@ export class ZoneRoom extends Room {
     }
     this.outlaws?.despawn(this.world);
     this.deserters?.despawn(this.world);
+    this.streetChallenges?.despawn(this.world);
     this.economy.dispose();
     closeZone(this.world.zone);
   }

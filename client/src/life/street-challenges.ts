@@ -1,20 +1,21 @@
 import { Vector3 } from 'three';
+import { STREET_CHALLENGE } from '@elements/shared';
 import type { CombatSpace } from '../attacks/space.js';
 import type { Enemy } from '../enemy.js';
 import type { ContextOffer } from '../ui/context-action.js';
 
 /** Quiet seconds in the streets before the first challenge, and between challenges. */
-const FIRST_CHALLENGE = 40;
-const BETWEEN_CHALLENGES = 90;
+const FIRST_CHALLENGE = STREET_CHALLENGE.firstWait;
+const BETWEEN_CHALLENGES = STREET_CHALLENGE.betweenWait;
 /** A challenger comes from out of sight, this far away. */
-const APPROACH_FROM = 16;
+const APPROACH_FROM = STREET_CHALLENGE.approachDistance;
 /** Walk this far from a challenger and the challenge is refused. */
-const REFUSE_DISTANCE = 22;
+const REFUSE_DISTANCE = STREET_CHALLENGE.refuseDistance;
 /** Seconds into an accepted fight before the challenger's gang mates arrive, and how many come. */
-const GANG_ARRIVES = 4;
-const GANG_MATES = 2;
+const GANG_ARRIVES = STREET_CHALLENGE.gangArrivesSeconds;
+const GANG_MATES = STREET_CHALLENGE.gangMatesCount;
 /** A guard sees a brawl inside this distance with a clear line. */
-const GUARD_SIGHT = 25;
+const GUARD_SIGHT = STREET_CHALLENGE.guardSightRange;
 
 export interface StreetChallengeOptions {
   spawnVillain: (at: { x: number; y: number; z: number }) => Enemy;

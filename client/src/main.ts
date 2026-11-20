@@ -35,7 +35,7 @@ import { OpeningFlow, getStoredDrawing, type DrawingResult } from './opening.js'
 import { saveProgressAtGate } from './auth/save-progress.js';
 import { ConsentBanner } from './consent.js';
 import type { Enemy } from './enemy.js';
-import { createCombatRules, ELEMENTS, isBendMove, NIGHT_FROM, sindrSentryDistance, sindrStreet, type BendMoveId, type CombatBalance, type Element, type Kit, type MoveId } from '../../shared/src/index.js';
+import { createCombatRules, ELEMENTS, isBendMove, NIGHT_FROM, SINDR_STREET_BOUNDS, sindrSentryDistance, sindrStreet, type BendMoveId, type CombatBalance, type Element, type Kit, type MoveId } from '../../shared/src/index.js';
 import { BendState, type BendRefusal } from './bend-state.js';
 import { ElementEffects } from './fx/elements.js';
 import { FighterSelect, lastFighter } from './ui/fighter-select.js';
@@ -506,7 +506,27 @@ async function main(): Promise<void> {
   // The context key: what is offered where the player stands, shown over that thing.
   const contextAction = new ContextAction([
     () => masterPost?.contextOffer(controller.position) ?? null,
-    () => streetChallenges?.contextOffer() ?? null,
+    () => {
+      if (playingOnline && onlineSession) {
+        for (const e of onlineSession.enemies.values()) {
+          if (e.alive && e.view.state === 'challenge') {
+            const p = e.model.position;
+            if (p.distanceTo(controller.position) <= 8) {
+              return {
+                verb: 'Accept the challenge',
+                at: new Vector3(p.x, p.y + 2.1, p.z),
+                act: () => {
+                  onlineSession?.acceptChallenge(e.view.id);
+                  if (fightingStyle === 'weapon' && !sword.engaged) sword.draw(true);
+                },
+              };
+            }
+          }
+        }
+        return null;
+      }
+      return streetChallenges?.contextOffer() ?? null;
+    },
     () => townEconomy?.contextOffer() ?? null,
     () => lifeSystem?.contextOffer() ?? null,
   ], camera, input, () => controls);
@@ -568,7 +588,7 @@ async function main(): Promise<void> {
       : townEconomy?.carried ?? { chroma: 0, weight: 0 };
   let robberGang: ClientRobberGang | null = null;
   /** Sindr's streets run between the west and east gates; a brawl there breaks the town's law. */
-  const SINDR_STREETS = { west: 48, east: 205 };
+  const SINDR_STREETS = SINDR_STREET_BOUNDS;
   // One person in the street calls the hero out; the brawl starts only if the hero accepts.
   const streetChallenges = zone && !playingOnline ? new StreetChallenges({
     spawnVillain: (at) => fight.spawnVillain(at, 'robber', 100),
@@ -1278,6 +1298,7 @@ async function main(): Promise<void> {
       onStamina: (current, cap, windedFor) => sustain.correct(current, cap, windedFor),
       onStatus: status,
       onNotice: notice,
+      onBrawlStart: () => { if (fightingStyle === 'weapon' && !sword.engaged) sword.draw(true); },
       onTier: applyTier,
       onOutfit: (outfit) => { void hero.switchOutfit(parseOutfit(outfit)); },
       onShrines: (lit) => shrineState.setOnlineLit(lit),
@@ -1304,6 +1325,7 @@ async function main(): Promise<void> {
       forcedCarry: forcedCarry ?? undefined,
       night: params.has('night') ? Number(params.get('night')) : undefined,
       clock: params.has('clock') ? Number(params.get('clock')) : undefined,
+      streetWait: params.has('streetWait') ? Number(params.get('streetWait')) : undefined,
     }).then((session) => {
       onlineSession = session;
       cleanup.push(() => session.dispose());
