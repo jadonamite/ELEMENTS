@@ -113,6 +113,8 @@ export class ServerEnemy {
   clip = '';
   target: string | null = null;
   lastAttacker: string | null = null;
+  storyOwner: string | null = null;
+  storyY: number | null = null;
   readonly history = new PoseHistory(1);
   private timer = 0;
   private length = 0;

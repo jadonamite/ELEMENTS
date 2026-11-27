@@ -1,7 +1,7 @@
-import { Group, PerspectiveCamera, Quaternion, Vector3 } from 'three';
+import { Group, Matrix4, PerspectiveCamera, Quaternion, Vector3, type Mesh, type Object3D } from 'three';
 import type { Loaders } from '../assets/loaders.js';
 import { buildMasterBody, releaseMaster } from './master-body.js';
-import { AnimationPlayer } from '../anim/player.js';
+import type { AnimationPlayer } from '../anim/player.js';
 import type { HeroController } from '../controller.js';
 import type { ShoulderCamera } from '../camera.js';
 import type { GameInput } from '../input.js';
@@ -12,13 +12,20 @@ import type { LeadManager, Lead } from '../../../shared/src/story/leads.js';
 import type { WaypointMarker } from './waypoint-marker.js';
 import { voiceId } from '../../../shared/src/story/voice.js';
 import { WALK_SPEED } from '../life/town-manager.js';
+import { gripAligned, palmSocket, snapToSocket } from '../weapon-mount.js';
+import type { ControlAction } from '../controls/actions.js';
 import {
   getNationIntroConfig,
   type NationIntroConfig,
+  type NationIntroDialogue,
 } from '../../../shared/src/story/nation-intro.js';
 
 export type IntroStep =
   | 'idle'
+  /** The hero falls into the arrival ground and lies where they landed. */
+  | 'arriving'
+  /** Down on the ground; the master walks in. */
+  | 'down'
   | 'approach'
   | 'greeting'
   | 'step_move'
@@ -26,8 +33,11 @@ export type IntroStep =
   | 'step_weapon'
   | 'step_attacks'
   | 'step_defense'
+  /** A training step is done: the master acknowledges it before the next instruction. */
+  | 'heard'
   | 'lore_and_mission'
   | 'active_mission'
+  | 'awaiting_gate'
   | 'completed';
 
 export interface NationIntroOptions {
@@ -46,11 +56,57 @@ export interface NationIntroOptions {
   leadManager: LeadManager;
   waypointMarker: WaypointMarker;
   applyTier: (tier: number) => void;
-  onEquipStarterWeapon: (weapon: 'sword' | 'staff') => void;
+  /** The hero's arrival: dropped from above, down on landing, raised when the master offers an arm. */
+  arrival: {
+    drop(): void;
+    /** True once the hero lies on the ground after the fall. */
+    down(): boolean;
+    standUp(): void;
+    /** True once the hero is on their feet again. */
+    standing(): boolean;
+  };
+  /** Narrows the player's controls to those taught so far; null gives every control back. */
+  restrictControls: (taught: ReadonlySet<ControlAction> | null) => void;
+  /** The starter weapon the master carries in, sheathed, and hands over: the blade and the sheath it rides in. */
+  weapon: { assetPath: string; carry?: { assetPath: string } };
+  /** The hero's right palm, where the weapon is held for the moment it is taken. */
+  heroPalm: () => Object3D | null;
+  /** The hero reaches out to take something. */
+  heroReach: () => void;
+  /** The weapon is the hero's: it rides sheathed on their back from now on. */
+  receiveWeapon: () => void;
+  onTrainingComplete?: () => void;
   onMissionComplete?: (missionLead: Lead) => void;
   /** Runs at the gate before the level is granted: the sign-in that keeps the player's progress. */
   beforeUnlock?: () => Promise<void>;
 }
+
+/** One training step: the master's instruction, the prompt card, and the check that it has been done. */
+interface TrainingStep {
+  step: IntroStep;
+  line: keyof NationIntroDialogue;
+  kicker: string;
+  prompt: string;
+  /** The controls this step teaches; the player can use them from the moment it is taught. */
+  teaches: ControlAction[];
+  /** Runs as the instruction starts; the prompt and the controls wait for what it returns. */
+  begin?: () => Promise<void> | void;
+  /** Reads this frame's play; true once the step is done. May update the prompt card on partial progress. */
+  done: () => boolean;
+}
+
+/** Time after the landing before the hero starts to rise, in milliseconds. */
+const RISE_AFTER_LANDING_MS = 2000;
+/** How far up the road the master waits, metres: near enough to arrive as the hero finishes rising. */
+const MASTER_WAITS_AT = 5;
+/** The master's walking pace, m/s: slower and more measured than the town crowd's. */
+const MASTER_WALK_SPEED = 1.05;
+/** A turn about the grip's across axis, so a weapon held in a hanging hand points at the ground. */
+const POINT_DOWN = new Matrix4().makeRotationX(Math.PI);
+/** How far each finger joint closes round a grip, radians. */
+const FINGER_CURL = 1.1;
+
+const key = (label: string): string => `<span class="nation-intro-key">${label}</span>`;
 
 export class NationIntroFlow {
   readonly config: NationIntroConfig;
@@ -73,9 +129,25 @@ export class NationIntroFlow {
   /** Settles when the master's body has loaded or failed to; lines wait on it for a voice. */
   private masterReady!: Promise<void>;
   private masterApproaching = false;
+  /** Called once when the master reaches where he was walking to. */
+  private onMasterArrived: (() => void) | null = null;
+  /** The sheathed weapon in the master's hand, then briefly in the hero's, until it goes to the hero's back. */
+  private masterProp: Object3D | null = null;
+  /** The palm holding the weapon now, and whether it is held out hilt first (else carried point down). */
+  private propPalm: Object3D | null = null;
+  private propPresented = false;
+  /** Holding the weapon out to the hero. */
+  private handing = false;
+
+  /** Controls the master has taught so far; nothing else answers during the lesson. */
+  private readonly taught = new Set<ControlAction>();
   private masterDispatched = false;
   private disposed = false;
   private pendingTimers: any[] = [];
+  private readonly training: TrainingStep[];
+  private trainingIndex = -1;
+  /** Settles once the line now showing has been heard out (its recording, or its reading time). */
+  private lineHeard: Promise<void> = Promise.resolve();
 
   // Camera staging and smooth-blend
   private cameraMode: 'cinematic' | 'blending' | 'released' = 'cinematic';
@@ -134,6 +206,62 @@ export class NationIntroFlow {
 
     // Start player at Level 0 (Uninitiated: bending inactive)
     this.opts.applyTier(0);
+    this.training = this.trainingSteps();
+  }
+
+  private trainingSteps(): TrainingStep[] {
+    const { controller, input, combat } = this.opts;
+    return [
+      {
+        step: 'step_move', line: 'stepFooting', kicker: 'Footing', teaches: ['move', 'look'],
+        prompt: `${key('W')} ${key('A')} ${key('S')} ${key('D')} Move · Move mouse to look`,
+        done: () => (this.hasMoved ||= controller.position.distanceTo(this.startPosition) >= 2.2),
+      },
+      {
+        step: 'step_sprint_jump', line: 'stepSprintJump', kicker: 'Mobility', teaches: ['run', 'jump'],
+        prompt: `${key('Shift')} Sprint · ${key('Space')} Jump`,
+        done: () => {
+          if (input.read().running) this.hasSprinted = true;
+          if (!controller.grounded) this.hasJumped = true;
+          return this.hasSprinted && this.hasJumped;
+        },
+      },
+      {
+        step: 'step_weapon', line: 'weaponHandoff', kicker: 'Armament', teaches: ['weapon'],
+        prompt: `${key('1')} Draw Weapon`,
+        begin: () => this.handOverWeapon(),
+        done: () => (this.hasEquippedWeapon ||= combat.fightingStyle === 'weapon'),
+      },
+      {
+        step: 'step_attacks', line: 'stepAttacks', kicker: 'Striking', teaches: ['strike', 'heavy'],
+        prompt: `${key('Left Click')} Light Attack · ${key('Right Click')} Heavy Attack`,
+        done: () => {
+          const cur = combat.current;
+          if (cur && (cur.includes('light') || cur.includes('strike') || cur.includes('slash'))) this.hasLightAttacked = true;
+          if (cur && cur.includes('heavy')) this.hasHeavyAttacked = true;
+          if (this.hasLightAttacked !== this.hasHeavyAttacked) {
+            this.showStepPrompt('Striking', this.hasLightAttacked
+              ? `Light attack completed · ${key('Right Click')} Heavy Attack`
+              : `Heavy attack completed · ${key('Left Click')} Light Attack`);
+          }
+          return this.hasLightAttacked && this.hasHeavyAttacked;
+        },
+      },
+      {
+        step: 'step_defense', line: 'stepDefense', kicker: 'Defense', teaches: ['block', 'parry', 'dodge'],
+        prompt: `${key('Hold R')} Guard · ${key('Left Alt')} Dodge`,
+        done: () => {
+          if (combat.blocking) this.hasGuarded = true;
+          if (combat.current === 'dodge') this.hasDodged = true;
+          if (this.hasGuarded !== this.hasDodged) {
+            this.showStepPrompt('Defense', this.hasGuarded
+              ? `Guard completed · ${key('Left Alt')} Dodge`
+              : `Dodge completed · ${key('Hold R')} Guard`);
+          }
+          return this.hasGuarded && this.hasDodged;
+        },
+      },
+    ];
   }
 
   get step(): IntroStep {
@@ -144,48 +272,174 @@ export class NationIntroFlow {
     return this.currentStep !== 'idle' && this.currentStep !== 'completed';
   }
 
+  /**
+   * The arrival: the hero falls into the ground ahead of the master's post and lies where they land. Nothing
+   * answers the keys yet. Once they are down the master walks in, offers an arm with his first line, and the
+   * hero gets up; his lesson then opens the controls one at a time.
+   */
   start(): void {
     this.startPosition.copy(this.opts.controller.position);
     const forward = new Vector3(Math.sin(this.opts.controller.facing), 0, Math.cos(this.opts.controller.facing));
     const right = new Vector3(-forward.z, 0, forward.x);
     // Ahead and off to one side: straight ahead, the hero's own body hides him from the camera behind.
     this.masterPosition.copy(this.startPosition).addScaledVector(forward, 2.6).addScaledVector(right, 1.4);
-    this.masterApproaching = true;
+    this.lockControls();
     this.masterReady = this.opts.scene
       ? this.loadMaster(forward).catch(error => {
         if (!this.disposed) console.error('Nation Master failed to load:', error);
       })
       : Promise.resolve();
+    this.setStep('arriving');
+    this.opts.arrival.drop();
+  }
 
-    // Begin approach
+  /** Down on the ground: the hero gathers themself and rises; the master sets off up the road as they do. */
+  private arrived(): void {
+    this.setStep('down');
+    this.schedule(() => {
+      this.opts.arrival.standUp();
+      this.walkIn();
+    }, RISE_AFTER_LANDING_MS);
+  }
+
+  /** The master walks in from up the road; the greeting waits for him to arrive and the hero to be up. */
+  private walkIn(): void {
+    void this.masterReady.then(() => {
+      if (this.disposed) return;
+      if (!this.masterModel) { this.greetWhenStanding(); return; }
+      this.masterModel.visible = true;
+      this.masterApproaching = true;
+    });
+  }
+
+  /** He has arrived: the greeting starts as soon as the hero is on their feet. */
+  private greetWhenStanding(): void {
+    if (this.opts.arrival.standing()) this.greet();
+    else this.schedule(() => this.greetWhenStanding(), 150);
+  }
+
+  /** The master's greeting, then the lore; the lesson follows. */
+  private greet(): void {
     this.setStep('approach');
-    this.showDialogue(
-      this.config.dialogue.greeting,
-      () => {
-        this.schedule(() => {
-          this.setStep('greeting');
-          this.showDialogue(
-            this.config.dialogue.loreTeaser,
-            () => {
-              this.startTraining();
-            },
-            6000,
-          );
-        }, 1200);
-      },
-      3500,
-    );
+    this.playMasterPose('talk', 'idle');
+    this.showDialogue(this.config.dialogue.greeting, () => {
+      this.setStep('greeting');
+      this.showDialogue(this.config.dialogue.loreTeaser, () => this.startTraining(), 6000);
+    }, 3500);
+  }
+
+  /** Only the menu answers until the master teaches something. */
+  private lockControls(): void {
+    this.opts.restrictControls(this.taught);
+  }
+
+  /** Every control answers again: the lesson is over, or the intro has gone. */
+  private unlockControls(): void {
+    this.opts.restrictControls(null);
+  }
+
+  /**
+   * The master walks up to the hero with the weapon and holds it out while he speaks; the hero reaches for it
+   * and it goes to their back. Resolves once it is theirs.
+   */
+  private async handOverWeapon(): Promise<void> {
+    const model = this.masterModel;
+    const prop = this.masterProp;
+    if (!model || !prop) { this.opts.receiveWeapon(); return; }
+    // He comes to stand in front of the hero, where the player's camera sees the weapon pass; from behind he walks
+    // round the hero's side rather than through them.
+    const hero = this.opts.controller.position;
+    const facing = this.opts.controller.facing;
+    const ahead = new Vector3(Math.sin(facing), 0, Math.cos(facing));
+    const side = new Vector3(-ahead.z, 0, ahead.x);
+    const from = new Vector3().subVectors(model.position, hero).setY(0);
+    if (from.dot(ahead) < 0.5) {
+      this.masterPosition.copy(hero).addScaledVector(side, from.dot(side) >= 0 ? 1.6 : -1.6).addScaledVector(ahead, 0.8);
+      this.masterApproaching = true;
+      await new Promise<void>(arrived => { this.onMasterArrived = arrived; });
+      if (this.disposed) return;
+    }
+    this.masterPosition.copy(hero).addScaledVector(ahead, 1.3);
+    this.masterApproaching = true;
+    await new Promise<void>(arrived => { this.onMasterArrived = arrived; });
+    if (this.disposed) return;
+    // He holds it out hilt first; the hero reaches and takes it, sheath and all, then slings it on their back. The
+    // camera takes the side-on two-shot for the moment the weapon passes, then eases back behind the hero.
+    this.cameraMode = 'cinematic';
+    this.handing = true;
+    this.propPresented = true;
+    this.playMasterPose('point', 'gesture', 'talk');
+    await new Promise<void>(resolve => this.schedule(resolve, 1100));
+    if (this.disposed) return;
+    this.opts.heroReach();
+    await new Promise<void>(resolve => this.schedule(resolve, 450));
+    if (this.disposed) return;
+    this.propPalm = this.opts.heroPalm();
+    this.playMasterPose('talk', 'idle');
+    await new Promise<void>(resolve => this.schedule(resolve, 900));
+    if (this.disposed) return;
+    prop.removeFromParent();
+    this.masterProp = null;
+    this.propPalm = null;
+    this.opts.receiveWeapon();
+    this.handing = false;
+    this.beginCameraBlend();
+  }
+
+  /**
+   * The weapon follows the palm holding it, after this frame's animation: carried point down at the master's side,
+   * or held out hilt first. The holding hand's fingers close round the grip, which the walking and talking clips,
+   * made for empty hands, leave open.
+   */
+  private holdProp(): void {
+    const prop = this.masterProp, palm = this.propPalm;
+    if (!prop || !palm) return;
+    snapToSocket(prop, palm);
+    if (!this.propPresented) {
+      prop.matrix.multiply(POINT_DOWN);
+      prop.matrix.decompose(prop.position, prop.quaternion, prop.scale);
+      prop.updateMatrixWorld(true);
+    }
+    const hand = palm.parent;
+    if (!hand) return;
+    for (const finger of ['index', 'middle', 'ring', 'pinky']) {
+      for (const joint of ['01', '02', '03']) {
+        const bone = hand.getObjectByName(`${finger}_${joint}_r`);
+        if (bone) bone.rotation.z = FINGER_CURL;
+      }
+    }
   }
 
   private async loadMaster(forward: Vector3): Promise<void> {
-    const { model, clips } = await buildMasterBody(this.opts.loaders, this.config.nation);
+    const { model, clips, anim } = await buildMasterBody(this.opts.loaders, this.config.nation);
     if (this.disposed) { releaseMaster(model); return; }
-    model.position.copy(this.masterPosition).addScaledVector(forward, 5.5);
+    // He waits out of sight until the hero is down, then walks in from up the road.
+    model.position.copy(this.masterPosition).addScaledVector(forward, MASTER_WAITS_AT);
     model.rotation.y = Math.atan2(this.masterPosition.x - model.position.x, this.masterPosition.z - model.position.z);
+    model.visible = this.currentStep !== 'arriving';
     this.masterModel = model;
     this.opts.scene.add(model);
+    // He carries the starter weapon sheathed in his right hand until he hands it over. Blade and sheath are joined
+    // at the grip, the way the hero's back carry joins them.
+    try {
+      const { weapon } = this.opts;
+      const [blade, sheath] = await Promise.all([
+        this.opts.loaders.model(weapon.assetPath),
+        weapon.carry ? this.opts.loaders.model(weapon.carry.assetPath) : Promise.resolve(null),
+      ]);
+      if (this.disposed) return;
+      const prop = new Group();
+      prop.name = 'MasterWeapon';
+      prop.add(gripAligned(blade.scene.clone(true)));
+      if (sheath) prop.add(gripAligned(sheath.scene.clone(true)));
+      prop.traverse(node => { const mesh = node as Mesh; if (mesh.isMesh) mesh.castShadow = true; });
+      this.masterProp = prop;
+      this.propPalm = palmSocket(model);
+    } catch (error) {
+      console.error('The master\'s weapon failed to load:', error);
+    }
     this.masterClipNames = clips.map(c => c.name);
-    this.masterAnim = new AnimationPlayer(model, clips, { defaultFadeDuration: 0.25 });
+    this.masterAnim = anim;
     this.masterPose = '';
     this.playMasterPose('walk_sage', 'walk');
   }
@@ -221,10 +475,13 @@ export class NationIntroFlow {
     this.dialogueLine.textContent = text;
     if (!this.masterApproaching && !this.masterDispatched) this.playMasterPose('talk', 'gesture', 'idle');
     const shown = performance.now();
-    void this.speakLine(text).then(seconds => {
-      // The next beat waits for the line to be heard out, and never comes sooner than its reading time.
-      if (onDone && !this.disposed) this.schedule(onDone, Math.max(timeoutMs, seconds * 1000 + 500) - (performance.now() - shown));
+    this.lineHeard = new Promise<void>(heard => {
+      void this.speakLine(text).then(seconds => {
+        // The next beat waits for the line to be heard out, and never comes sooner than its reading time.
+        if (!this.disposed) this.schedule(heard, Math.max(timeoutMs, seconds * 1000 + 500) - (performance.now() - shown));
+      });
     });
+    if (onDone) void this.lineHeard.then(onDone);
   }
 
   /**
@@ -256,6 +513,18 @@ export class NationIntroFlow {
     }
 
     const heroPos = this.opts.controller.position;
+
+    // The arrival: low behind the landing spot and a little to its right, following the hero down out of the open
+    // sky, with the road the master walks in on beyond them.
+    if (this.cameraMode === 'cinematic' && (this.currentStep === 'arriving' || this.currentStep === 'down')) {
+      const fx = Math.sin(this.opts.controller.facing), fz = Math.cos(this.opts.controller.facing);
+      const ground = this.startPosition;
+      this.cinematicPos.set(ground.x - fx * 4.5 - fz * 1.6, ground.y + 1.4, ground.z - fz * 4.5 + fx * 1.6);
+      this.cinematicLookAt.set(heroPos.x + fx * 1.5, heroPos.y + 0.9, heroPos.z + fz * 1.5);
+      camera.position.copy(this.cinematicPos);
+      camera.lookAt(this.cinematicLookAt);
+      return true;
+    }
 
     if (this.cameraMode === 'cinematic') {
       const midX = (heroPos.x + this.masterPosition.x) / 2;
@@ -310,14 +579,64 @@ export class NationIntroFlow {
   }
 
   private startTraining(): void {
-    this.playMasterPose('fold_arms', 'idle');
+    // The lesson starts with the hero on their feet.
+    if (!this.opts.arrival.standing()) { this.schedule(() => this.startTraining(), 200); return; }
     this.beginCameraBlend();
-    this.setStep('step_move');
-    this.showDialogue(this.config.dialogue.stepFooting);
-    this.showStepPrompt(
-      'Footing',
-      '<span class="nation-intro-key">W</span> <span class="nation-intro-key">A</span> <span class="nation-intro-key">S</span> <span class="nation-intro-key">D</span> Move · Move mouse to look',
-    );
+    this.beginStep(0);
+  }
+
+  /** The master gives the instruction; its controls answer, and its card shows, once anything it begins is done. */
+  private beginStep(index: number): void {
+    const step = this.training[index];
+    if (!step) return;
+    this.trainingIndex = index;
+    this.setStep(step.step);
+    this.playMasterPose('fold_arms', 'idle');
+    this.showDialogue(this.config.dialogue[step.line]);
+    void Promise.resolve(step.begin?.()).then(() => {
+      if (this.disposed || this.trainingIndex !== index) return;
+      for (const action of step.teaches) this.taught.add(action);
+      if (index === 0) this.startPosition.copy(this.opts.controller.position);
+      this.showStepPrompt(step.kicker, step.prompt);
+    });
+  }
+
+  /**
+   * The step just done is acknowledged before anything else is asked: checks stop and the card goes, the master
+   * finishes the line he was saying, nods through his acknowledgement, and the next step starts once it is heard out.
+   */
+  private stepHeard(): void {
+    const index = this.trainingIndex;
+    this.setStep('heard');
+    this.hideStepPrompt();
+    void this.lineHeard.then(() => {
+      if (this.disposed) return;
+      this.showDialogue(this.config.stepHeard[index] ?? '', () => {
+        if (index + 1 < this.training.length) this.beginStep(index + 1);
+        else this.finishTraining();
+      }, 1800);
+      this.nodMaster();
+    });
+  }
+
+  /** The master nods once (holding its last frame); without a nod clip he keeps talking. */
+  private nodMaster(): void {
+    const nod = this.masterClipNames.find(name => name.toLowerCase() === 'nod');
+    if (!this.masterAnim || !nod) return;
+    this.masterAnim.play(nod, 0.2, false);
+    this.masterPose = nod;
+  }
+
+  private finishTraining(): void {
+    this.unlockControls();
+    this.setStep('lore_and_mission');
+    this.hideStepPrompt();
+    const roleLine = this.opts.isDim() ? this.config.dialogue.hushRole : this.config.dialogue.shaperRole;
+    this.showDialogue(roleLine, () => {
+      this.schedule(() => {
+        this.dispatchFirstMission();
+      }, 1000);
+    }, 4500);
   }
 
   private showStepPrompt(kicker: string, promptHtml: string): void {
@@ -335,139 +654,66 @@ export class NationIntroFlow {
 
     const heroPos = this.opts.controller.position;
     this.masterAnim?.update(delta);
+    this.holdProp();
     if (this.masterModel) {
       if (this.masterApproaching) {
         const distance = this.masterModel.position.distanceTo(this.masterPosition);
         if (distance > 0.15) {
-          const step = Math.min(distance, delta * WALK_SPEED);
+          // A slow, measured walk: the stride clip is slowed to the same pace, so the feet keep the ground.
+          const step = Math.min(distance, delta * MASTER_WALK_SPEED);
           this.masterModel.position.lerp(this.masterPosition, step / distance);
           this.masterModel.rotation.y = Math.atan2(this.masterPosition.x - this.masterModel.position.x, this.masterPosition.z - this.masterModel.position.z);
           this.playMasterPose('walk_sage', 'walk');
+          this.masterAnim?.setSpeed(this.masterPose, MASTER_WALK_SPEED / WALK_SPEED);
         } else {
           this.masterApproaching = false;
           this.playMasterPose('talk', 'idle');
+          const arrived = this.onMasterArrived;
+          this.onMasterArrived = null;
+          arrived?.();
+          if (this.currentStep === 'down') this.greetWhenStanding();
         }
       } else {
         this.masterModel.rotation.y = Math.atan2(heroPos.x - this.masterModel.position.x, heroPos.z - this.masterModel.position.z);
-        if (this.masterDispatched) this.playMasterPose('point', 'gesture', 'talk', 'idle');
-        else if (this.dialogueBox.style.display !== 'none' && this.currentStep !== 'step_move' && this.currentStep !== 'step_sprint_jump' && this.currentStep !== 'step_weapon' && this.currentStep !== 'step_attacks' && this.currentStep !== 'step_defense') this.playMasterPose('talk', 'gesture', 'idle');
+        if (this.handing || this.currentStep === 'approach') { /* holding the weapon or an arm out */ }
+        else if (this.masterDispatched) this.playMasterPose('point', 'gesture', 'talk', 'idle');
+        else if (this.currentStep === 'heard') { /* the acknowledgement's nod plays out */ }
         else if (this.currentStep.startsWith('step_')) this.playMasterPose('fold_arms', 'idle');
+        else if (this.dialogueBox.style.display !== 'none') this.playMasterPose('talk', 'gesture', 'idle');
       }
     }
 
-    // Interactive step validations
+    if (this.currentStep === 'arriving' && this.opts.arrival.down()) this.arrived();
+    if (this.currentStep.startsWith('step_') && this.training[this.trainingIndex]?.done()) this.stepHeard();
+
     switch (this.currentStep) {
-      case 'step_move': {
-        const movedDist = heroPos.distanceTo(this.startPosition);
-        if (movedDist >= 2.2) {
-          this.hasMoved = true;
-          this.setStep('step_sprint_jump');
-          this.showDialogue(this.config.dialogue.stepSprintJump);
-          this.showStepPrompt(
-            'Mobility',
-            '<span class="nation-intro-key">Shift</span> Sprint · <span class="nation-intro-key">Space</span> Jump',
-          );
-        }
-        break;
-      }
-
-      case 'step_sprint_jump': {
-        if (this.opts.input.read().running) this.hasSprinted = true;
-        if (!this.opts.controller.grounded) this.hasJumped = true;
-
-        if (this.hasSprinted && this.hasJumped) {
-          this.setStep('step_weapon');
-          this.opts.onEquipStarterWeapon(this.config.starterWeapon);
-          this.showDialogue(this.config.dialogue.weaponHandoff);
-          this.showStepPrompt('Armament', '<span class="nation-intro-key">1</span> Draw Weapon');
-        }
-        break;
-      }
-
-      case 'step_weapon': {
-        if (this.opts.combat.fightingStyle === 'weapon') {
-          this.hasEquippedWeapon = true;
-          this.setStep('step_attacks');
-          this.showDialogue(this.config.dialogue.stepAttacks);
-          this.showStepPrompt(
-            'Striking',
-            '<span class="nation-intro-key">Left Click</span> Light Attack · <span class="nation-intro-key">Right Click</span> Heavy Attack',
-          );
-        }
-        break;
-      }
-
-      case 'step_attacks': {
-        const cur = this.opts.combat.current;
-        if (cur && (cur.includes('light') || cur.includes('strike') || cur.includes('slash'))) this.hasLightAttacked = true;
-        if (cur && cur.includes('heavy')) this.hasHeavyAttacked = true;
-
-        if (this.hasLightAttacked && this.hasHeavyAttacked) {
-          this.setStep('step_defense');
-          this.showDialogue(this.config.dialogue.stepDefense);
-          this.showStepPrompt(
-            'Defense',
-            '<span class="nation-intro-key">Hold R</span> Guard · <span class="nation-intro-key">Left Alt</span> Dodge',
-          );
-        } else if (this.hasLightAttacked && !this.hasHeavyAttacked) {
-          this.showStepPrompt(
-            'Striking',
-            'Light attack completed · <span class="nation-intro-key">Right Click</span> Heavy Attack',
-          );
-        } else if (!this.hasLightAttacked && this.hasHeavyAttacked) {
-          this.showStepPrompt(
-            'Striking',
-            'Heavy attack completed · <span class="nation-intro-key">Left Click</span> Light Attack',
-          );
-        }
-        break;
-      }
-
-      case 'step_defense': {
-        if (this.opts.combat.blocking) this.hasGuarded = true;
-        if (this.opts.combat.current === 'dodge') this.hasDodged = true;
-
-        if (this.hasGuarded && this.hasDodged) {
-          this.setStep('lore_and_mission');
-          this.hideStepPrompt();
-
-          const roleLine = this.opts.isDim()
-            ? this.config.dialogue.hushRole
-            : this.config.dialogue.shaperRole;
-
-          this.showDialogue(roleLine, () => {
-            this.schedule(() => {
-              this.dispatchFirstMission();
-            }, 1000);
-          }, 4500);
-        } else if (this.hasGuarded && !this.hasDodged) {
-          this.showStepPrompt(
-            'Defense',
-            'Guard completed · <span class="nation-intro-key">Left Alt</span> Dodge',
-          );
-        } else if (!this.hasGuarded && this.hasDodged) {
-          this.showStepPrompt(
-            'Defense',
-            'Dodge completed · <span class="nation-intro-key">Hold R</span> Guard',
-          );
-        }
-        break;
-      }
-
       case 'active_mission': {
         // Check if player has reached the gateway landmark
         if (this.activeMissionLead) {
-          const reached = this.opts.leadManager.checkTargetReached(heroPos.x, heroPos.z);
-          if (reached && reached.id === this.activeMissionLead.id) {
-            this.completeFirstMission(reached);
-          }
+          const lead = this.activeMissionLead;
+          if (Math.hypot(heroPos.x - lead.target.x, heroPos.z - lead.target.z) <= lead.target.radius) this.completeFirstMission(lead);
         }
         break;
       }
     }
   }
 
+  /** Training was done on an earlier visit: the hero has the weapon and every control, and goes to the gate. */
+  resumeAtGate(): void {
+    this.unlockControls();
+    this.beginCameraBlend();
+    this.opts.receiveWeapon();
+    this.dispatchFirstMission();
+  }
+
+  retryGate(): void {
+    if (this.activeMissionLead && this.currentStep !== 'completed') {
+      this.setStep('active_mission'); this.completeFirstMission(this.activeMissionLead);
+    }
+  }
+
   private dispatchFirstMission(): void {
+    this.opts.onTrainingComplete?.();
     this.masterDispatched = true;
     this.playMasterPose('point', 'gesture', 'talk', 'idle');
     this.setStep('active_mission');
@@ -489,7 +735,7 @@ export class NationIntroFlow {
       title: mission.title,
       description: mission.description,
       cost: 0,
-      rewardChroma: mission.rewardChroma,
+      rewardChroma: 0,
       target: mission.target,
       purchased: true,
       completed: false,
@@ -505,11 +751,26 @@ export class NationIntroFlow {
   }
 
   private completeFirstMission(lead: Lead): void {
-    this.setStep('completed');
-    this.opts.waypointMarker.setLead(null);
-    const unlock = (): void => { if (!this.disposed) this.grantFirstLevel(lead); };
-    if (this.opts.beforeUnlock) void this.opts.beforeUnlock().catch(() => undefined).then(unlock);
-    else unlock();
+    if (this.currentStep === 'awaiting_gate' || this.currentStep === 'completed') return;
+    this.setStep('awaiting_gate');
+    this.hideStepPrompt();
+    this.dialogueBox.style.display = 'none';
+    if (!this.opts.beforeUnlock) return;
+    void this.opts.beforeUnlock().then(() => {
+      if (this.disposed) return;
+      lead.completed = true;
+      this.setStep('completed');
+      this.opts.waypointMarker.setLead(null);
+      this.grantFirstLevel(lead);
+    }).catch(() => {
+      if (this.disposed) return;
+      this.showStepPrompt('Registration required', 'Speak with the registrar to try again.');
+      const retry = document.createElement('button');
+      retry.className = 'mission-choice';
+      retry.textContent = 'Speak with the registrar';
+      retry.addEventListener('click', () => { retry.remove(); this.setStep('active_mission'); this.completeFirstMission(lead); });
+      this.stepPrompt.appendChild(retry);
+    });
   }
 
   private grantFirstLevel(lead: Lead): void {
@@ -552,6 +813,9 @@ export class NationIntroFlow {
 
   dispose(): void {
     this.disposed = true;
+    this.unlockControls();
+    this.masterProp?.removeFromParent();
+    this.propPalm = null;
     for (const t of this.pendingTimers) clearTimeout(t);
     this.pendingTimers = [];
     for (const fn of this.cleanupFns) fn();

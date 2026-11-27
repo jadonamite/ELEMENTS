@@ -26,6 +26,7 @@ import { AnimationPlayer } from './anim/index.js';
 import { StrikeLimbs, type StrikeLimb } from './anim/strike-limb.js';
 import { STAFF_WEAPON, SWORD_WEAPON, heroWeaponFor, type WeaponSlotData } from './weapon.js';
 import { fitBaldric, removeBaldric } from './baldric.js';
+import { AIR_CLIPS, levelAirborneHips } from './anim/airborne.js';
 import { fitTorso } from './torso-fit.js';
 import { carrySockets, gripAligned, hitSegment, palmSocket, snapToSocket } from './weapon-mount.js';
 import { fetchWornArmour } from './economy/api.js';
@@ -60,6 +61,9 @@ export interface HeroInstance {
   backSocket: Object3D;
   /** Weapon in hand (true) or carried on the back (false). */
   arm(armed: boolean): void;
+  /** Whether the hero has a weapon at all: blade, sheath and strap show only while carrying. */
+  readonly carrying: boolean;
+  setCarrying(carrying: boolean): void;
   /** Move along the scabbard axis, then return to the palm, without moving the shell. */
   poseDraw(fraction: number): void;
   /** Equips a weapon via data-driven slot parameters. */
@@ -80,6 +84,13 @@ export interface HeroInstance {
 }
 
 /** The clips with the run keeping only part of its hip bounce, measured up from its lowest (planted) point. The pack's own clips are left as loaded. */
+/** The clip under another name. */
+function renamed(clip: AnimationClip, name: string): AnimationClip {
+  const copy = clip.clone();
+  copy.name = name;
+  return copy;
+}
+
 function calmRunBounce(clips: AnimationClip[]): AnimationClip[] {
   return clips.map((clip) => {
     if (clip.name !== 'run') return clip;
@@ -217,6 +228,15 @@ export async function loadHero(loaders: Loaders, initialOutfit?: OutfitId): Prom
     let leather: Material | undefined;
     scabbard?.traverse(node => { const mesh = node as Mesh; if (mesh.isMesh && !leather) leather = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material; });
     if (leather && torso) baldric = fitBaldric(torso, leather.clone());
+    showCarry();
+  };
+
+  // A hero who has not been given a weapon yet carries no blade, sheath or strap.
+  let carrying = true;
+  const showCarry = (): void => {
+    holder.visible = carrying;
+    if (scabbard) scabbard.visible = carrying;
+    if (baldric) baldric.visible = carrying;
   };
 
   let isArmedState = false;
@@ -298,6 +318,13 @@ export async function loadHero(loaders: Loaders, initialOutfit?: OutfitId): Prom
   // The mannequin's own relaxed idle, walk and jump are replaced by the pack; its start/land jump clips are unused.
   const REPLACED = new Set(['idle_relaxed', 'walk', 'jump', 'jump_start', 'jump_land']);
   const bodyClips = heroClips.filter(clip => !REPLACED.has(clip.name));
+  // The airborne phases (anim/airborne.ts), Mixamo's jump set: take-off, the fall looped, the touchdown.
+  bodyClips.push(...levelAirborneHips(markRest(await loaders.model('/assets/characters/airborne.glb'))));
+  // Each element's fighting stance, the stand while bending is on.
+  bodyClips.push(...markRest(await loaders.model('/assets/characters/bending-stance.glb')));
+  // Getting up off the ground, after a hard landing.
+  const standing = markRest(await loaders.model('/assets/characters/mixamo.glb')).find(clip => clip.name === 'standing');
+  if (standing) bodyClips.push(renamed(standing, AIR_CLIPS.getUp));
 
   // Unarmed fighting uses real punch and knee clips; the bare moves map onto them by name.
   const unarmed = [
@@ -420,6 +447,8 @@ export async function loadHero(loaders: Loaders, initialOutfit?: OutfitId): Prom
     bladeTip,
     get backSocket(): Object3D { return activeCarry; },
     arm,
+    get carrying(): boolean { return carrying; },
+    setCarrying: (next: boolean): void => { carrying = next; showCarry(); },
     poseDraw,
     equipWeapon,
     getLimbWorldPosition,

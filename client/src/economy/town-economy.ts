@@ -2,7 +2,6 @@ import type RAPIER from '@dimforge/rapier3d-compat';
 import { type Scene, Vector3 } from 'three';
 import type { ContextOffer } from '../ui/context-action.js';
 import {
-  claimStartingPurse,
   economyAvailable,
   fetchBalance,
   fetchSatchel,
@@ -509,11 +508,6 @@ export class TownEconomy {
       return;
     }
     try {
-      await claimStartingPurse();
-    } catch {
-      // Already granted, or the server is down; refresh shows what we have.
-    }
-    try {
       const initialWorn = await fetchWornArmour();
       this.worn = initialWorn;
       if (this.worn.outfit !== 'rags') this.events.wornChanged?.(this.worn);
@@ -523,7 +517,7 @@ export class TownEconomy {
     await this.refresh();
   }
 
-  private async refresh(): Promise<void> {
+  async refresh(): Promise<void> {
     if (isGuestSession()) return;
     if (this.door instanceof RoomDoor) {
       // The room pushes the purse after every change; standing still comes from HTTP.

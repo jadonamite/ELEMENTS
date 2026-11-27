@@ -1,3 +1,4 @@
+import { collectMissionTicket } from '../story/missionEncounter.js';
 import type { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import {
@@ -379,6 +380,7 @@ export function claimLootPile(
   }
 
   withSavepoint(db, () => {
+    collectMissionTicket(params.accountId, pile.id, db);
     db.prepare(
       `UPDATE loot_piles SET claimed = 1, claimed_by = ?, claimed_at = ? WHERE id = ?`,
     ).run(params.accountId, now, pile.id);
@@ -514,7 +516,7 @@ export function dropFromClientKill(
   }
   const odds = calculateVillainDrop(params.kind);
   const shards: Record<string, number> = rng() < odds.shardChance ? { [nation]: 1 } : {};
-  const gear = rollArmourDrop(armour, rng);
+  const gear = rollArmourDrop(armour, nation, rng);
   return createLootPileFromFight(
     {
       x: params.x,

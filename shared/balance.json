@@ -112,7 +112,9 @@
     "pixelRatioStep": 0.25,
     "msaaSamples": 4,
     "slowFrameMs": 18,
-    "fastFrameMs": 11
+    "fastFrameMs": 11,
+    "sharpen": 0.5,
+    "shadowRadius": 1
   },
   "combat": {
     "fade": 0.08,
@@ -1231,6 +1233,22 @@
           "nation": "IGNIS",
           "set": "shaper",
           "dropChance": 0.04
+        },
+        "armour_shaper_aques": {
+          "name": "AQUES Shaper armour",
+          "outfit": "shaper_aques",
+          "armour": 40,
+          "nation": "AQUES",
+          "set": "shaper",
+          "dropChance": 0.04
+        },
+        "armour_shaper_aura": {
+          "name": "AURA Shaper armour",
+          "outfit": "shaper_aura",
+          "armour": 40,
+          "nation": "AURA",
+          "set": "shaper",
+          "dropChance": 0.04
         }
       }
     },
@@ -1493,6 +1511,16 @@
               "stock": 8,
               "maxStock": 16,
               "basePrice": 60
+            },
+            "armour_shaper_aques": {
+              "stock": 4,
+              "maxStock": 8,
+              "basePrice": 90
+            },
+            "armour_shaper_aura": {
+              "stock": 4,
+              "maxStock": 8,
+              "basePrice": 90
             }
           }
         }
@@ -2164,6 +2192,9 @@
       "timeLimitSeconds": 300
     },
     "bannedNameWords": []
+  },
+  "story": {
+    "arrivalDrop": 14
   },
   "speech": {
     "traffic": {
