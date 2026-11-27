@@ -121,8 +121,9 @@ function accessRun(site: BuildingSite): { run: number } | { reason: string } {
 }
 
 /** Whether two footprints, each widened by half the gap, overlap: separating-axis test on both houses' axes. */
-function overlaps(a: BuildingSite, b: BuildingSite): boolean {
-  const grow = BUILDING_RULES.footprintGap / 2;
+export function footprintsOverlap(a: Pick<BuildingSite, 'x' | 'z' | 'yaw' | 'w' | 'd'>, b: Pick<BuildingSite, 'x' | 'z' | 'yaw' | 'w' | 'd'>,
+  gap: number = BUILDING_RULES.footprintGap): boolean {
+  const grow = gap / 2;
   const axes: [number, number][] = [];
   for (const site of [a, b]) {
     const c = Math.cos(site.yaw), s = Math.sin(site.yaw);
@@ -130,7 +131,7 @@ function overlaps(a: BuildingSite, b: BuildingSite): boolean {
   }
   const dx = b.x - a.x, dz = b.z - a.z;
   for (const [ax, az] of axes) {
-    const half = (site: BuildingSite): number => {
+    const half = (site: Pick<BuildingSite, 'yaw' | 'w' | 'd'>): number => {
       const c = Math.cos(site.yaw), s = Math.sin(site.yaw);
       return Math.abs(ax * c - az * s) * (site.w / 2 + grow) + Math.abs(ax * s + az * c) * (site.d / 2 + grow);
     };
@@ -192,7 +193,7 @@ export function checkBuildingSite(site: BuildingSite, ctx: SiteCheck): SiteVerdi
     if (toFoot > BUILDING_RULES.maxApproach || toFoot >= toBack) return { ok: false, reason: 'door does not open onto a lane' };
   }
   for (const other of ctx.neighbours ?? []) {
-    if (other.id !== site.id && overlaps(site, other)) return { ok: false, reason: `overlaps ${other.id}` };
+    if (other.id !== site.id && footprintsOverlap(site, other)) return { ok: false, reason: `overlaps ${other.id}` };
   }
   return { ok: true };
 }

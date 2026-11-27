@@ -1,5 +1,5 @@
 import { mix, smooth } from './land-form.js';
-import { laneNear, SETTLEMENT_SITE_PLANS, type SettlementField } from './settlement-sites.js';
+import { laneNear, SETTLEMENT_SITE_PLANS, SHRINE_PAD, type SettlementField } from './settlement-sites.js';
 
 /**
  * The ground the two authored settlement plans need, applied by `baseGround` in the same step as
@@ -19,8 +19,6 @@ const LANE_BLEND = 4;
 /** Flat ground this far past a footprint. */
 const PAD_APRON = 2;
 const PAD_BLEND = 5;
-/** The shrine's square pad, wide enough for its 3 m stone ring. */
-const SHRINE_PAD = 6;
 const FIELD_BLEND = 6;
 /** Metres of run per metre of height at a join: at most 0.19 of a metre per metre after smoothstep, which is
  * flatter than the terrace rule the land itself is cut by (3 m over a quarter of a step), and leaves room for

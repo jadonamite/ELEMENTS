@@ -1,5 +1,5 @@
 import type { BuildingKind, BuildingSite } from './building-sites.js';
-import { BUILDING_VARIANTS } from './building-sites.js';
+import { BUILDING_VARIANTS, footprintsOverlap } from './building-sites.js';
 import { siteToWorld } from './rock-sites.js';
 
 /**
@@ -275,10 +275,25 @@ function repairRoom(settlement: string, lane: SettlementLane, station: number, s
     id: `ignis:building:${settlement.split(':').pop()}:repair` });
 }
 
-/** A settlement's shrine stands five metres off the repair room's side, level with its front. */
-function shrineBeside(repair: BuildingSite, side: 1 | -1): { x: number; z: number } {
-  const p = siteToWorld(repair, side * (repair.w / 2 + 5), repair.d / 2 - 2);
-  return { x: p.x, z: p.z };
+/** The shrine's square pad, wide enough for its 3 m stone ring. */
+export const SHRINE_PAD = 6;
+/** Metres between the shrine's pad and any footprint: both pads' two-metre aprons and the 2 m gap between them,
+ * so the ring's pad never shares flat ground with a house standing at another height. */
+const SHRINE_CLEAR = 6;
+
+/**
+ * A settlement's shrine stands off one side of the repair room, level with its front: the first spot, nearest
+ * first and either side, whose pad clears every other footprint by `SHRINE_CLEAR`.
+ */
+function shrineBeside(repair: BuildingSite, sites: readonly BuildingSite[]): { x: number; z: number } {
+  for (const off of [5, 8, 11, 14]) {
+    for (const side of [1, -1] as const) {
+      const p = siteToWorld(repair, side * (repair.w / 2 + off), repair.d / 2 - 2);
+      const pad = { x: p.x, z: p.z, yaw: repair.yaw, w: SHRINE_PAD, d: SHRINE_PAD };
+      if (sites.every(site => site.id === repair.id || !footprintsOverlap(pad, site, SHRINE_CLEAR))) return { x: p.x, z: p.z };
+    }
+  }
+  throw new Error(`no clear shrine spot beside ${repair.id}`);
 }
 
 const TERRACE_REPAIR = repairRoom(TERRACE_SETTLEMENT, TERRACE_UPPER, 65, -1);
@@ -303,7 +318,7 @@ export const TERRACE_VILLAGE: SettlementPlan = {
   lanes: [TERRACE_STREET, TERRACE_UPPER, TERRACE_LOWER],
   fieldPaths: [TERRACE_PATH_WEST, TERRACE_PATH_NORTH, TERRACE_PATH_SOUTH, TERRACE_PATH_EAST],
   fields: TERRACE_FIELDS, sites: [...TERRACE_SITES, TERRACE_REPAIR],
-  repair: TERRACE_REPAIR, shrine: shrineBeside(TERRACE_REPAIR, 1),
+  repair: TERRACE_REPAIR, shrine: shrineBeside(TERRACE_REPAIR, TERRACE_SITES),
   reach: planReach({ x: 9200, z: 10800 }, [TERRACE_STREET, TERRACE_UPPER, TERRACE_LOWER],
     [TERRACE_PATH_WEST, TERRACE_PATH_NORTH, TERRACE_PATH_SOUTH, TERRACE_PATH_EAST], TERRACE_FIELDS, [...TERRACE_SITES, TERRACE_REPAIR]),
 };
@@ -313,7 +328,7 @@ export const PINEWATCH: SettlementPlan = {
   x: 4500, z: 5500, floor: 634, industry: 'forestry',
   lanes: [PINEWATCH_STREET, PINEWATCH_SAW, PINEWATCH_WEST, PINEWATCH_SPUR],
   fieldPaths: [], fields: [], sites: [...PINEWATCH_SITES, PINEWATCH_REPAIR],
-  repair: PINEWATCH_REPAIR, shrine: shrineBeside(PINEWATCH_REPAIR, 1),
+  repair: PINEWATCH_REPAIR, shrine: shrineBeside(PINEWATCH_REPAIR, PINEWATCH_SITES),
   reach: planReach({ x: 4500, z: 5500 }, [PINEWATCH_STREET, PINEWATCH_SAW, PINEWATCH_WEST, PINEWATCH_SPUR], [], [], [...PINEWATCH_SITES, PINEWATCH_REPAIR]),
 };
 

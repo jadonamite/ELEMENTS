@@ -8,10 +8,14 @@ import {
   type RockHouseGroup,
 } from '../../../shared/src/world/ignis/rock-houses.js';
 import { SETTLEMENT_PRECINCTS, settlementCells, type SettlementPrecinct } from '../../../shared/src/world/ignis/settlements.js';
-import { SETTLEMENT_SHRINE, shrineOfPrecinct } from '../../../shared/src/net/places.js';
+import { shrineOfPrecinct } from '../../../shared/src/net/places.js';
+import { BUILDING_VARIANTS, type BuildingSite } from '../../../shared/src/world/ignis/building-sites.js';
+import { siteToWorld } from '../../../shared/src/world/ignis/rock-sites.js';
+import { SETTLEMENT_SITE_PLANS, type LanePoint, type SettlementPlan } from '../../../shared/src/world/ignis/settlement-sites.js';
 import { WorldBuilder, seeded, type Bucket, type Emitter } from './builder.js';
 import { createEmbers, createFires } from './effects.js';
 import { buildRockGroupLOD, type RockGroupLOD } from './rock-houses.js';
+import { siteAccess } from './site-access.js';
 import { townHouse } from './style-kit.js';
 import { addShells } from './town-physics.js';
 
@@ -218,8 +222,18 @@ function buildSettlement(b: WorldBuilder, place: SettlementPrecinct, lit = false
   const x = place.x - ORIGIN.x, z = place.z - ORIGIN.z, y = place.height - ORIGIN.y;
   const rand = seeded(place.x + place.z + place.height);
   const frame = (): void => { b.at(x, z, 0, y); };
+  const plan = SETTLEMENT_SITE_PLANS.find(p => p.id === place.id);
+  if (plan) plannedSettlement(b, plan, rand);
+  else crossSettlement(b, place, rand, frame);
   frame();
-  // A six-metre lane joins every doorstep to the yard and the surveyed road end.
+  buildSettlementShrine(b, lit, place.shrine.x, place.shrine.y - place.height, place.shrine.z);
+  b.at(0, 0, 0);
+}
+
+/** An unplanned settlement: one six-metre lane joining every doorstep to the yard, its repair room and its works. */
+function crossSettlement(b: WorldBuilder, place: SettlementPrecinct, rand: () => number, frame: () => void): void {
+  const x = place.x - ORIGIN.x, z = place.z - ORIGIN.z, y = place.height - ORIGIN.y;
+  frame();
   b.box('packed_dirt_road', 0, 0.035, 0, 6, 0.05, 160);
   b.box('packed_dirt_road', 0, 0.035, 38, 112, 0.05, 8);
   for (const h of place.houses) {
@@ -233,29 +247,13 @@ function buildSettlement(b: WorldBuilder, place: SettlementPrecinct, lit = false
   if (place.id === 'ignis:settlement:cinderpit') {
     const cinderpitGroup = ROCK_HOUSE_GROUPS.find(g => g.id === 'cinderpit');
     if (cinderpitGroup && cinderpitGroup.lane.length > 1) {
-      for (let i = 0; i < cinderpitGroup.lane.length - 1; i++) {
-        const p0 = cinderpitGroup.lane[i]!;
-        const p1 = cinderpitGroup.lane[i + 1]!;
-        const dx = p1.x - p0.x;
-        const dz = p1.z - p0.z;
-        const len = Math.hypot(dx, dz);
-        if (len < 0.1) continue;
-        const yaw = Math.atan2(dx, dz);
-        const midX = (p0.x + p1.x) / 2 - ORIGIN.x;
-        const midZ = (p0.z + p1.z) / 2 - ORIGIN.z;
-        const midY = (groundHeight(p0.x, p0.z) + groundHeight(p1.x, p1.z)) / 2 - ORIGIN.y;
-        b.inside(midX, midZ, yaw, midY + 0.035, () => {
-          b.box('packed_dirt_road', 0, 0, 0, 3.5, 0.05, len);
-        });
-      }
+      lanePath(b, cinderpitGroup.lane.map(p => ({ x: p.x, z: p.z, h: groundHeight(p.x, p.z) })), 3.5);
     }
   }
   frame();
   // Walk-in repair room at the end of the lane, with level ground-floor access.
   townHouse(b, { x, z: z - 69, y, yaw: 0, w: 14, d: 11, floors: 1, rank: 'common',
     weeds: false, door: 0, room: { x: 0, w: 6, d: 6, kind: 'service' } }, rand);
-  frame();
-  buildSettlementShrine(b, lit);
   frame();
   b.box('worn_flagstones', 0, 0.025, -59, 6, 0.05, 9);
   switch (place.industry) {
@@ -267,25 +265,110 @@ function buildSettlement(b: WorldBuilder, place: SettlementPrecinct, lit = false
     case 'station': stationWorks(b); break;
     case 'fort': fortWorks(b); break;
   }
-  b.at(0, 0, 0);
+}
+
+/** A surface strip along a polyline at the heights it carries, each segment pitched to its own rise. */
+function lanePath(b: WorldBuilder, points: readonly LanePoint[], width: number, bucket: Bucket = 'packed_dirt_road'): void {
+  for (let i = 1; i < points.length; i++) {
+    const p0 = points[i - 1]!, p1 = points[i]!;
+    const dx = p1.x - p0.x, dz = p1.z - p0.z, run = Math.hypot(dx, dz), rise = p1.h - p0.h;
+    if (run < 0.1) continue;
+    b.at((p0.x + p1.x) / 2 - ORIGIN.x, (p0.z + p1.z) / 2 - ORIGIN.z, Math.atan2(dx, dz), (p0.h + p1.h) / 2 - ORIGIN.y + 0.035);
+    // Negative pitch about local x raises the +z end, which is p1. A little overlap closes the joint at each bend.
+    b.box(bucket, 0, 0, 0, width, 0.05, Math.hypot(run, rise) + width * 0.5, { x: -Math.atan2(rise, run) });
+  }
+}
+
+/** A planned settlement, built from its authored plan: lanes, field paths, crop fields and every site. */
+function plannedSettlement(b: WorldBuilder, plan: SettlementPlan, rand: () => number): void {
+  for (const lane of plan.lanes) lanePath(b, lane.points, lane.width);
+  for (const path of plan.fieldPaths) lanePath(b, path.points, path.width);
+  for (const field of plan.fields) {
+    b.at(field.x - ORIGIN.x, field.z - ORIGIN.z, field.yaw, field.level - ORIGIN.y);
+    // Tilled ridges run along the field with a furrow between them; the ground cover grows the crop.
+    for (let rz = -field.d / 2 + 1; rz <= field.d / 2 - 1; rz += 1.6) b.box('dirt_verge', 0, 0.07, rz, field.w - 1.2, 0.14, 0.6);
+  }
+  for (const site of plan.sites) plannedBuilding(b, site, rand);
+}
+
+/** Lowest ground under a footprint, sampled on a one-metre grid and at its corners. */
+function lowestUnder(site: BuildingSite): number {
+  let low = Infinity;
+  for (let lx = -site.w / 2; lx <= site.w / 2 + 1e-6; lx += Math.min(1, site.w / 2)) {
+    for (let lz = -site.d / 2; lz <= site.d / 2 + 1e-6; lz += Math.min(1, site.d / 2)) {
+      const p = siteToWorld(site, lx, lz);
+      low = Math.min(low, groundHeight(p.x, p.z));
+    }
+  }
+  return low;
+}
+
+/** Town-kit plinth height under a house's floor; the house stands its door at the site's sill. */
+const KIT_PLINTH = 0.45;
+
+/** One site of a plan, built from its variant at its own sill, with steps or a ramp down to its landing. */
+function plannedBuilding(b: WorldBuilder, site: BuildingSite, rand: () => number): void {
+  const variant = BUILDING_VARIANTS[site.variant]!;
+  const x = site.x - ORIGIN.x, z = site.z - ORIGIN.z, sill = site.sill - ORIGIN.y;
+  const low = lowestUnder(site) - ORIGIN.y;
+  const repair = variant.name === 'repair room';
+  if (variant.kind === 'works' && !repair) {
+    b.at(x, z, site.yaw, sill);
+    // A stone platform from below the lowest ground up to the sill, flagged on top.
+    const depth = Math.max(0.3, sill - low + 0.2);
+    b.box('ashlar_stone_blocks', 0, -depth / 2, 0, site.w, depth, site.d);
+    b.solid(0, -depth / 2, 0, site.w, depth, site.d);
+    b.box('worn_flagstones', 0, 0.025, 0, site.w - 0.4, 0.05, site.d - 0.4);
+    works(b, variant.name, site.w, site.d);
+  } else {
+    townHouse(b, {
+      x, z, y: sill - KIT_PLINTH, yaw: site.yaw, w: site.w, d: site.d, floors: site.floors, rank: variant.rank,
+      door: site.door, footing: Math.max(0.3, sill - KIT_PLINTH - low + 0.2), weeds: !repair,
+      lantern: variant.kind !== 'works',
+      ...(variant.shop ? { shop: true, awning: true, sign: 2 } : {}),
+      ...(variant.balcony ? { balcony: true } : {}),
+      ...(repair ? { room: { x: site.door, w: 6, d: 6, kind: 'service' as const } } : {}),
+    }, rand);
+  }
+  b.at(x, z, site.yaw, sill);
+  siteAccess(b, site);
+}
+
+/** Granary, sawmill and timber yard on their platforms, in the platform's frame (front +z, floor at 0). */
+function works(b: WorldBuilder, name: string, w: number, d: number): void {
+  if (name === 'granary') {
+    shelter(b, 0, -0.5, w - 1.5, d - 2.5);
+    for (let i = 0; i < 4; i++) block(b, 'raw_timber', -w / 2 + 2.5 + i * (w - 5) / 3, 0.75, -1, 2.6, 1.5, 4);
+  } else if (name === 'sawmill') {
+    shelter(b, 0, -1, w - 2, d - 3);
+    bench(b, 0, -1, w * 0.5);
+    for (let row = 0; row < 3; row++) b.box('raw_timber', 0, 0.2 + row * 0.25, -d / 2 + 1.5, w - 4, 0.2, 2);
+    b.solid(0, 0.4, -d / 2 + 1.5, w - 4, 0.8, 2);
+  } else {
+    // Timber yard: open log stacks either side of a carrying aisle, a drying shelter at the back.
+    shelter(b, 0, -d / 2 + 2.5, w - 3, 4);
+    for (const side of [-1, 1]) {
+      for (let row = 0; row < 3; row++) b.box('raw_timber', side * w / 4, 0.25 + row * 0.35, 1.5, w / 2 - 3, 0.3, 4.5);
+      b.solid(side * w / 4, 0.55, 1.5, w / 2 - 3, 1.1, 4.5);
+    }
+  }
 }
 
 /**
- * A settlement's shrine, beside the repair room's approach: a stone ring and raised plinth carrying an iron brazier.
- * Cold ash when unlit; glowing coals, flame and a warm light when lit.
+ * A settlement's shrine at (x, y, z), metres from the precinct centre: a stone ring and raised plinth carrying an
+ * iron brazier. Cold ash when unlit; glowing coals, flame and a warm light when lit.
  */
-function buildSettlementShrine(b: WorldBuilder, lit: boolean): void {
-  const { x, z } = SETTLEMENT_SHRINE;
-  b.cylinder('ashlar_stone_blocks', x, 0.12, z, 2.8, 3.0, 0.24, 16);
-  b.cylinder('basalt_rock_face', x, 0.35, z, 1.4, 1.5, 0.3, 16);
-  b.prop('iron_brazier', x, z, 0, 1.1, 0.5);
-  b.solid(x, 0.7, z, 1.8, 1.4, 1.8);
+function buildSettlementShrine(b: WorldBuilder, lit: boolean, x: number, y: number, z: number): void {
+  b.cylinder('ashlar_stone_blocks', x, y + 0.12, z, 2.8, 3.0, 0.24, 16);
+  b.cylinder('basalt_rock_face', x, y + 0.35, z, 1.4, 1.5, 0.3, 16);
+  b.prop('iron_brazier', x, z, 0, 1.1, y + 0.5);
+  b.solid(x, y + 0.7, z, 1.8, 1.4, 1.8);
   if (lit) {
-    b.cylinder('lava', x, 1.32, z, 0.48, 0.48, 0.04, 16);
-    b.fire(x, 1.34, z, 0.9);
-    b.light(x, 2.4, z, 0xff7428, 28, 14, 0.3);
+    b.cylinder('lava', x, y + 1.32, z, 0.48, 0.48, 0.04, 16);
+    b.fire(x, y + 1.34, z, 0.9);
+    b.light(x, y + 2.4, z, 0xff7428, 28, 14, 0.3);
   } else {
-    b.cylinder('ash_cinder_ground', x, 1.28, z, 0.48, 0.48, 0.04, 16);
+    b.cylinder('ash_cinder_ground', x, y + 1.28, z, 0.48, 0.48, 0.04, 16);
   }
 }
 

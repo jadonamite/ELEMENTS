@@ -1,19 +1,20 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { checkBuildingSite, type BuildingSite } from '../src/world/ignis/building-sites.js';
+import { checkBuildingSite, footprintsOverlap, type BuildingSite } from '../src/world/ignis/building-sites.js';
 import { groundHeight, riverAt } from '../src/world/ignis/ground.js';
 import { shapedLand, TERRACE_STEP } from '../src/world/ignis/land-form.js';
 import { checkSettlementSite, laneDistance, roadClear, SETTLEMENT_SITES, SETTLEMENT_SITE_PLANS } from '../src/world/ignis/site-check.js';
-import { laneAt, laneLength, PINEWATCH, TERRACE_VILLAGE } from '../src/world/ignis/settlement-sites.js';
+import { laneAt, laneLength, PINEWATCH, SHRINE_PAD, TERRACE_VILLAGE } from '../src/world/ignis/settlement-sites.js';
 import { SETTLEMENT_PRECINCTS } from '../src/world/ignis/settlements.js';
+import { SHRINES } from '../src/net/places.js';
 
 const ctx = { groundAt: groundHeight, roadClear, neighbours: SETTLEMENT_SITES, laneDistance };
 
-test('Terrace village holds 35 buildings and Pinewatch 25, with their works', () => {
-  assert.equal(TERRACE_VILLAGE.sites.length, 35);
-  assert.equal(PINEWATCH.sites.length, 25);
+test('Terrace village holds 36 buildings and Pinewatch 26, with their works and repair rooms', () => {
+  assert.equal(TERRACE_VILLAGE.sites.length, 36);
+  assert.equal(PINEWATCH.sites.length, 26);
   assert.ok(TERRACE_VILLAGE.fields.length >= 6);
-  assert.deepEqual(PINEWATCH.sites.filter(s => s.kind === 'works').map(s => s.variant).sort(), [7, 8], 'sawmill and timber yard');
+  assert.deepEqual(PINEWATCH.sites.filter(s => s.kind === 'works').map(s => s.variant).sort((a, b) => a - b), [7, 8, 10], 'sawmill, timber yard and repair room');
 });
 
 test('every authored site passes the one building check', () => {
@@ -92,5 +93,21 @@ test('planned precincts take their houses and reach from their site lists', () =
     assert.equal(place.contentReach, plan.reach);
     assert.equal(place.houses.length, plan.sites.filter(s => s.kind === 'house' || s.kind === 'shop').length);
     for (const h of place.houses) assert.ok(plan.sites.some(s => s.id === h.site && Math.abs(s.x - place.x - h.x) < 1e-9));
+  }
+});
+
+test('every planned shrine ring is level within 5 cm and clear of every footprint', () => {
+  for (const plan of SETTLEMENT_SITE_PLANS) {
+    const { x, z } = plan.shrine;
+    let lo = Infinity, hi = -Infinity;
+    for (let a = 0; a < 32; a++) for (const r of [0, 1, 2, 3]) {
+      const h = groundHeight(x + Math.cos(a * Math.PI / 16) * r, z + Math.sin(a * Math.PI / 16) * r);
+      lo = Math.min(lo, h); hi = Math.max(hi, h);
+    }
+    assert.ok(hi - lo <= 0.05, `${plan.name} shrine ring spread ${(hi - lo).toFixed(3)} m`);
+    const pad = { x, z, yaw: plan.repair.yaw, w: SHRINE_PAD, d: SHRINE_PAD };
+    for (const site of plan.sites) if (site.id !== plan.repair.id) assert.ok(!footprintsOverlap(pad, site), `${plan.name} shrine on ${site.id}`);
+    const shrine = SHRINES.find(s => s.precinct === plan.id)!;
+    assert.ok(Math.hypot(shrine.x - x, shrine.z - z) < 1e-9 && Math.abs(shrine.y - plan.repair.landing) < 1e-9, `${plan.name} server shrine`);
   }
 });
