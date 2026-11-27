@@ -1,3 +1,5 @@
+import { seatedPose } from './story/mission-actor.js';
+import { MissionFlow } from './story/mission-flow.js';
 import './ui/tokens.css';
 import './ui/loader.css';
 import './style.css';
@@ -34,9 +36,8 @@ import { SoundManager } from './audio.js';
 import { BendingEffects, type BendingType } from './bending-fx.js';
 import { OpeningFlow, getStoredDrawing, type DrawingResult } from './opening.js';
 import type { CharacterConfig } from './creator/index.js';
-import { saveProgressAtGate } from './auth/save-progress.js';
 import type { Enemy } from './enemy.js';
-import { createCombatRules, ELEMENTS, isBendMove, NIGHT_FROM, sindrSentryDistance, sindrStreet, type BendMoveId, type CombatBalance, type Element, type Kit, type MoveId } from '../../shared/src/index.js';
+import { createCombatRules, ELEMENTS, isBendMove, NIGHT_FROM, SINDR_STREET_BOUNDS, sindrSentryDistance, sindrStreet, type BendMoveId, type CombatBalance, type Element, type Kit, type MoveId } from '../../shared/src/index.js';
 import { BendState, type BendRefusal } from './bend-state.js';
 import { ElementEffects } from './fx/elements.js';
 import { FighterSelect, lastFighter, type FighterChoice } from './ui/fighter-select.js';
@@ -50,6 +51,9 @@ import { NationalEncounterManager } from './world/national-encounters.js';
 import { HomeMenu } from './ui/home-menu.js';
 import { SindrLifeSystem } from './life/index.js';
 import { NationIntroFlow } from './story/nation-intro-flow.js';
+import { Airborne, AIR_CLIPS } from './anim/airborne.js';
+import { palmSocket } from './weapon-mount.js';
+import { MissionTracker } from './story/mission-tracker.js';
 import { playerPerson } from './life/crowd.js';
 import { MasterPost } from './story/master-post.js';
 import { getNationIntroConfig } from '../../shared/src/story/nation-intro.js';
@@ -61,11 +65,11 @@ import { ClientDeserterBand } from './agents/outlaws/deserterBand.js';
 import type { OutlawSenses } from '../../shared/src/agents/types.js';
 import type { Quarry } from './enemy.js';
 import { CombatSpace } from './attacks/space.js';
-import { hasGameServer } from './auth/server-api.js';
+import { getStoredAuthToken, shouldPlayOnline } from './auth/server-api.js';
 import type { OnlineSession } from './net/online.js';
 import { ShrineState } from './shrine-state.js';
 import type { WaypointDropTarget } from './story/waypoint-marker.js';
-import { isOutlawHolder, LEGACY_SINDR_ORIGIN, regionFor, shardCount, shrineTravel, SINDR_SPAWN, toGlobal, TRAVEL_CONFIG } from '../../shared/src/index.js';
+import { LEGACY_SINDR_ORIGIN, outlawEnemyId, regionFor, shardCount, shrineTravel, SINDR_SPAWN, toGlobal, TRAVEL_CONFIG } from '../../shared/src/index.js';
 import type { LootPile } from './economy/api.js';
 import type { NetEnemy } from './net/puppets.js';
 import { isTownMode } from './world-mode.js';
@@ -211,8 +215,9 @@ async function main(): Promise<void> {
   /** Set once the fight exists, so a Drawing result arriving later updates the style too. */
   let refreshStyle: (() => void) | null = null;
   // Test flags: ?element=AQUES picks the element, ?dim (or ?hush) plays a Dim, ?tier=N sets the tier (default 5: every move open, no extra strength).
-  // Online, the server owns every enemy: no local spawns that other players can't see.
-  const playingOnline = hasGameServer() && params.has('online');
+  // A signed-in player plays the town on the game server, which owns every enemy, judges every kill and drops the loot.
+  // A guest walks the arrival on their own until the registrar signs them in and the page reloads online. ?offline keeps browser fights.
+  const playingOnline = shouldPlayOnline(params);
   const tier = Math.max(1, Math.min(7, Number(params.get('tier')) || 5));
   /** The element a Hush's shards carry; a Shaper's own element otherwise. */
   let kitElement: Element = 'IGNIS';
@@ -237,10 +242,14 @@ async function main(): Promise<void> {
     applyDrawing(forcedElement || forcedHush ? openingResult : lastFighter() ?? openingResult);
     if (!document.getElementById('elements-loader')) canvas.focus({ preventScroll: true });
   });
+  let storyMission: MissionFlow | null = null;
+  let missionAccess = !inTown;
   let lifeSystem: SindrLifeSystem | null = null;
   let townEconomy: TownEconomy | null = null;
+  let remoteLock: NetEnemy | null = null;
+  let pendingDuelLock: string | null = null;
   // Debug builds expose the live objects for frame sampling.
-  if (fps) Object.assign(window, { elements: { ...(window as unknown as { elements?: object }).elements, hero, controller, camera, renderer, shoulderCamera, input, get economy() { return townEconomy; }, clock: zone?.clock, surfaceAt: zone?.surfaceAt, sounds: zone?.sounds, get life() { return lifeSystem; }, get hud() { return fightHud; }, get slowMotion() { return slowMotion; }, get fight() { return fight; }, get combat() { return combat; }, get sword() { return sword; }, get bending() { return bending; }, get setFightingStyle() { return setFightingStyle; }, locomotion: { get turnInPlace() { return turnInPlace; }, set turnInPlace(v: boolean) { turnInPlace = v; } } } });
+  if (fps) Object.assign(window, { elements: { ...(window as unknown as { elements?: object }).elements, hero, controller, camera, renderer, shoulderCamera, input, get remoteLock() { return remoteLock; }, get economy() { return townEconomy; }, clock: zone?.clock, land: zone?.land, surfaceAt: zone?.surfaceAt, sounds: zone?.sounds, get life() { return lifeSystem; }, get hud() { return fightHud; }, get slowMotion() { return slowMotion; }, get fight() { return fight; }, get combat() { return combat; }, get sword() { return sword; }, get bending() { return bending; }, get setFightingStyle() { return setFightingStyle; }, locomotion: { get turnInPlace() { return turnInPlace; }, set turnInPlace(v: boolean) { turnInPlace = v; } } } });
   if (fps) cleanup.push(() => fps.dispose());
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -338,7 +347,6 @@ async function main(): Promise<void> {
   let lockedEnemy: Enemy | null = null;
   let onlineSession: OnlineSession | null = null;
   let activeDropTarget: WaypointDropTarget | null = null;
-  let remoteLock: NetEnemy | null = null;
   /** A 90° step in place: standing, the camera swings past this and the body turns to follow it. */
   let turnStep: { clip: 'turn_l' | 'turn_r'; from: number; to: number; startedAt: number; span: number } | null = null;
   let turnReadyAt = 0;
@@ -469,7 +477,6 @@ async function main(): Promise<void> {
     ? new NationalEncounterManager(fight, physics.world, renderer, true, params.get('ambush'), (msg) => notice(msg))
     : null;
   cleanup.push(() => nationalEncounters?.dispose());
-  let yardSpawned = false;
   if (zone) {
     loader.setProgress(0.70, 'Waking the crowd');
     lifeSystem = new SindrLifeSystem({
@@ -518,8 +525,29 @@ async function main(): Promise<void> {
   let masterPost: MasterPost | null = null;
   // The context key: what is offered where the player stands, shown over that thing.
   const contextAction = new ContextAction([
+    () => storyMission?.contextOffer() ?? null,
     () => masterPost?.contextOffer(controller.position) ?? null,
-    () => streetChallenges?.contextOffer() ?? null,
+    () => {
+      if (playingOnline && onlineSession) {
+        for (const e of onlineSession.enemies.values()) {
+          if (e.alive && e.view.state === 'challenge') {
+            const p = e.model.position;
+            if (p.distanceTo(controller.position) <= 8) {
+              return {
+                verb: 'Accept the challenge',
+                at: new Vector3(p.x, p.y + 2.1, p.z),
+                act: () => {
+                  onlineSession?.acceptChallenge(e.view.id);
+                  if (fightingStyle === 'weapon' && !sword.engaged) sword.draw(true);
+                },
+              };
+            }
+          }
+        }
+        return null;
+      }
+      return streetChallenges?.contextOffer() ?? null;
+    },
     () => townEconomy?.contextOffer() ?? null,
     () => lifeSystem?.contextOffer() ?? null,
   ], camera, input, () => controls);
@@ -528,6 +556,13 @@ async function main(): Promise<void> {
   if (lifeSystem) input.conversation = lifeSystem.conversation;
   // Space jumps; a second tap while still rising or falling from it is the super jump.
   let jumpedAt = -Infinity, superJumped = false;
+  /** The hero reaches out with a hand (taking something) until then. */
+  let reachUntil = 0;
+  // Take-off, fall and touchdown follow the body; a hard fall leaves the hero down until told to rise.
+  const airborne = new Airborne({
+    landSeconds: 0.35, getUpSeconds: hero.anim.duration(AIR_CLIPS.getUp) || 1,
+    duration: clip => hero.anim.duration(clip), gravity: balance.controller.gravity, runSpeed: balance.controller.runSpeedThreshold,
+  });
   input.onJump = () => {
     if (!fight.heroAlive || combat.current || combat.blocking) return;
     const now = performance.now() / 1000;
@@ -548,7 +583,11 @@ async function main(): Promise<void> {
   };
 
   input.onDuelToggle = () => {
-    if (playingOnline) return;
+    if (playingOnline) {
+      if (onlineSession) onlineSession.requestDuel();
+      else notice('Connecting to world server...');
+      return;
+    }
     if (!fight.villainsReady) { notice('No challenger is ready yet.'); return; }
     const fwd = new Vector3(Math.sin(controller.facing), 0, Math.cos(controller.facing));
     const spawnPos = controller.position.clone().addScaledVector(fwd, 4.0);
@@ -562,8 +601,9 @@ async function main(): Promise<void> {
   cleanup.push(() => fight.dispose());
   /** The fighting tier decides which moves are ready and shown; online the room's figure wins. */
   const applyTier = (t: number): void => {
-    fight.tier = t;
-    bend.tier = t;
+    const availableTier = missionAccess ? t : 0;
+    fight.tier = availableTier;
+    bend.tier = availableTier;
   };
   applyTier(tier);
   controls = new Controls(input, canvas, {
@@ -581,7 +621,7 @@ async function main(): Promise<void> {
       : townEconomy?.carried ?? { chroma: 0, weight: 0 };
   let robberGang: ClientRobberGang | null = null;
   /** Sindr's streets run between the west and east gates; a brawl there breaks the town's law. */
-  const SINDR_STREETS = { west: 48, east: 205 };
+  const SINDR_STREETS = SINDR_STREET_BOUNDS;
   // One person in the street calls the hero out; the brawl starts only if the hero accepts.
   const streetChallenges = zone && !playingOnline ? new StreetChallenges({
     spawnVillain: (at) => fight.spawnVillain(at, 'robber', 100),
@@ -724,14 +764,18 @@ async function main(): Promise<void> {
   };
   const markDrop = (pile: LootPile, y: number): void => {
     const onExpired = (): void => { activeDropTarget = null; };
-    if (isOutlawHolder(pile.ownerId)) {
-      // Held under outlaw:local/<account>/<enemy id>.
-      const enemyId = pile.ownerId!.replace(/^outlaw:local\/[^/]+\//, '');
-      const robber = fight.enemies.find(e => e.id === enemyId && e.alive);
-      if (!robber) return showDrop(null);
-      const at = robber.controller.position;
+    const enemyId = outlawEnemyId(pile.ownerId);
+    if (enemyId) {
+      // Found each frame: the holder in the room's fight online, else in the browser's own; until this browser
+      // draws him, the spot where he took it.
+      const holder = (): { x: number; y: number; z: number } | null => {
+        const net = onlineSession?.enemies.get(enemyId);
+        if (net && net.view.hp > 0) return net.model.position;
+        return fight.enemies.find(e => e.id === enemyId && e.alive)?.controller.position ?? null;
+      };
       return showDrop({ kind: 'outlaw', pileId: pile.id, title: 'Taken by an outlaw', enemyId,
-        getPosition: () => ({ x: at.x, y: at.y, z: at.z }), expiresAt: pile.expiresAt, onExpired });
+        getPosition: () => { const at = holder(); return at ? { x: at.x, y: at.y, z: at.z } : { x: pile.x, y, z: pile.z }; },
+        expiresAt: pile.expiresAt, onExpired });
     }
     showDrop({ kind: 'drop', pileId: pile.id, title: 'Your goods',
       getPosition: () => ({ x: pile.x, y, z: pile.z }), expiresAt: pile.expiresAt, onExpired });
@@ -808,6 +852,8 @@ async function main(): Promise<void> {
     shrineState,
     getDropTarget: () => activeDropTarget,
     getPlayerPosition: () => ({ x: controller.position.x, y: controller.position.y, z: controller.position.z }),
+    getPlayerFacing: () => controller.facing,
+    getLandImage: zone ? () => zone.land.latest() : undefined,
     travel: (to) => {
       if (playingOnline && onlineSession) {
         onlineSession.travel(to);
@@ -840,44 +886,80 @@ async function main(): Promise<void> {
   homeMenu.mountControls(controls!);
 
   let nationIntro: NationIntroFlow | null = null;
-  const introStorageKey = 'elements_intro_v1_completed';
-  const isNewArrival = !localStorage.getItem(introStorageKey);
-  const shouldRunIntro = (params.has('intro') || isNewArrival) && !params.has('skipIntro');
-
-  // Built when the opening closes, not now: the world loads during the film, before the Drawing names the player's nation.
-  const buildNationIntro = (life: SindrLifeSystem): NationIntroFlow => new NationIntroFlow({
-    scene,
-    loaders: assets,
-    nation: kitElement,
-    isDim: () => isDim,
-    controller,
-    shoulderCamera,
-    input,
-    combat,
-    fight,
-    sound,
-    leadManager: life.leadManager,
-    waypointMarker: life.waypointMarker,
-    applyTier,
-    onEquipStarterWeapon: () => {
-      applyKit();
-      setFightingStyle('weapon');
-      sword.draw(true);
-    },
-    beforeUnlock: async () => {
-      const held = getStoredDrawing();
-      const account = await saveProgressAtGate();
-      if (account && !forcedElement && !forcedHush && (account.role !== held?.role || account.element !== held?.element)) {
+  if (zone && lifeSystem) {
+    storyMission = new MissionFlow({
+      scene, world: physics.world, loaders: assets, controller, notice,
+      accountDrawing: account => {
+        const held = getStoredDrawing();
+        if (forcedElement || forcedHush || (account.role === held?.role && account.element === held?.element)) return;
         applyDrawing(account);
         notice(account.role === 'Hush' ? 'Welcome back. You are Hush.' : `Welcome back, Shaper of ${account.element}.`);
-      }
-    },
-    onMissionComplete: (lead) => {
-      localStorage.setItem(introStorageKey, 'done');
-      if (townEconomy?.carried) townEconomy.carried.chroma += lead.rewardChroma;
-    },
-  });
+      },
+      changed: snapshot => {
+        missionAccess = snapshot.state.flags.mission_1_complete;
+        applyTier(snapshot.tier);
+        void townEconomy?.refresh();
+      },
+      ate: () => sustain.reset(),
+      reach: () => { hero.anim.playOnce('cast'); },
+      retryGate: () => nationIntro?.retryGate(),
+      zone: () => 'sindr',
+      unavailable: () => { nationIntro?.dispose(); nationIntro = null; },
+    });
+    cleanup.push(() => storyMission?.dispose());
+  }
   cleanup.push(() => nationIntro?.dispose());
+  // The master walks up once the player can see the street: the loader has handed over and the Draw is closed.
+  // The Drawing is applied first (its handler was registered earlier), so the intro gets the drawn nation's master.
+  const startNationIntro = async (): Promise<void> => {
+    if (!zone || !lifeSystem || !storyMission || params.has('skipIntro')) return;
+    const life = lifeSystem, mission = storyMission;
+    await openingClosed;
+    await mission.ready;
+    if (disposed) return;
+    if (!mission.supported) { mission.showUnavailable(); return; }
+    if (mission.complete) {
+      missionAccess = true;
+      applyTier(mission.api.snapshot!.tier);
+      return;
+    }
+    // A new arrival has no weapon until the master hands it over, and fights bare-handed until told to draw it.
+    if (!mission.trainingReady) {
+      armedWith = 'hands';
+      applyStyle();
+      hero.setCarrying(false);
+    }
+    const starter = heroWeaponFor({ element: kitElement, hush: isDim }) === 'staff' ? STAFF_WEAPON : SWORD_WEAPON;
+    nationIntro = new NationIntroFlow({
+      scene, loaders: assets, nation: kitElement, isDim: () => isDim,
+      controller, shoulderCamera, input, combat, fight, sound,
+      leadManager: life.leadManager, waypointMarker: life.waypointMarker,
+      applyTier: t => applyTier(mission.api.snapshot?.tier ?? t),
+      arrival: {
+        drop: () => {
+          const at = controller.position;
+          controller.place(at.x, at.y + balance.story.arrivalDrop, at.z);
+          airborne.fallHard();
+        },
+        down: () => airborne.phase === 'down',
+        standUp: () => airborne.getUp(),
+        standing: () => airborne.phase === 'ground',
+      },
+      restrictControls: taught => controls?.setLesson(taught),
+      weapon: starter,
+      heroPalm: () => palmSocket(hero.model),
+      heroReach: () => { reachUntil = performance.now() + 900; },
+      // The sheathed weapon goes from the hero's hand to their back: drawing it is the next lesson.
+      receiveWeapon: () => {
+        applyKit();
+        hero.setCarrying(true);
+      },
+      onTrainingComplete: () => { mission.trainingReady = true; },
+      beforeUnlock: () => mission.gate(),
+    });
+    if (mission.trainingReady) nationIntro.resumeAtGate();
+    else nationIntro.start();
+  };
   const townMaster = getNationIntroConfig('IGNIS').master;
   if (zone && lifeSystem && townMaster.post) {
     const life = lifeSystem;
@@ -1239,7 +1321,8 @@ async function main(): Promise<void> {
   // --- Online: ?online joins this zone's room on the game server. ---
   if (playingOnline) {
     const online = await import('./net/online.js');
-    const { getServerUrl, getStoredAuthToken } = await import('./auth/server-api.js');
+    const { getServerUrl, getStoredAccountId } = await import('./auth/server-api.js');
+    const roomIdentity = { accountId: getStoredAccountId(), token: getStoredAuthToken() };
     const { loadHoundTemplate } = await import('./monsters/hound.js');
     const lagMs = Number(new URLSearchParams(window.location.search).get('lag')) || 0;
     online.OnlineSession.connect({
@@ -1288,6 +1371,16 @@ async function main(): Promise<void> {
       onStamina: (current, cap, windedFor) => sustain.correct(current, cap, windedFor),
       onStatus: status,
       onNotice: notice,
+      onBrawlStart: () => { if (fightingStyle === 'weapon' && !sword.engaged) sword.draw(true); },
+      onDuelPartner: (enemyId) => {
+        pendingDuelLock = enemyId;
+        const foe = onlineSession?.enemies.get(enemyId);
+        if (foe) {
+          remoteLock = foe;
+          shoulderCamera.lockTarget = foe.model.position;
+          pendingDuelLock = null;
+        }
+      },
       onTier: applyTier,
       onOutfit: (outfit) => { void hero.switchOutfit(parseOutfit(outfit)); },
       onShrines: (lit) => shrineState.setOnlineLit(lit),
@@ -1314,9 +1407,11 @@ async function main(): Promise<void> {
       forcedCarry: forcedCarry ?? undefined,
       night: params.has('night') ? Number(params.get('night')) : undefined,
       clock: params.has('clock') ? Number(params.get('clock')) : undefined,
+      streetWait: params.has('streetWait') ? Number(params.get('streetWait')) : undefined,
     }).then((session) => {
       onlineSession = session;
       cleanup.push(() => session.dispose());
+      storyMission?.api.bind(session.channel, roomIdentity);
       townEconomy?.goOnline(session.channel, () => {
         const list: Array<{ id: string; name: string; position: Vector3 }> = [];
         for (const [id, rp] of session.players) {
@@ -1327,7 +1422,7 @@ async function main(): Promise<void> {
         return list;
       });
       if (fps) Object.assign((window as unknown as { elements: object }).elements, { online: session });
-    }).catch((error: unknown) => status(`Playing offline: ${(error as Error).message}`));
+    }).catch((error: unknown) => status(`World connection failed. Reload to retry: ${(error as Error).message}`));
   }
   // --- End online ---
 
@@ -1381,16 +1476,18 @@ async function main(): Promise<void> {
     await zone.sharpen();
   }
 
-  // The master walks up once the player can see the street: the loader has handed over and the Draw is closed.
-  // The Drawing is applied first (its handler was registered earlier), so the intro gets the drawn nation's master.
-  if (shouldRunIntro && zone && lifeSystem) {
-    const life = lifeSystem;
-    void openingClosed.then(() => {
-      if (disposed) return;
-      nationIntro = buildNationIntro(life);
-      nationIntro.start();
-    });
-  }
+  void startNationIntro();
+
+  // The mission under way, on screen and in the menu's journal.
+  const missionTracker = new MissionTracker({
+    state: () => storyMission?.api.snapshot?.state ?? null,
+    arrival: () => ({ masterName: getNationIntroConfig(kitElement).master.name, trained: storyMission?.trainingReady ?? false }),
+    hidden: () => !!document.getElementById('opening-overlay') || !zone
+      || ((nationIntro?.isRunning ?? false) && nationIntro?.step !== 'active_mission'),
+  });
+  missionTracker.mountJournal(homeMenu.journal);
+  cleanup.push(() => missionTracker.dispose());
+  let trackerIn = 0;
 
   let lastCoveredRender = 0;
   renderer.setAnimationLoop(() => {
@@ -1404,19 +1501,29 @@ async function main(): Promise<void> {
       timeScale = 0.25;
     }
     // The fight and the combat clock stand still together while the fighter picker or home menu is open.
-    const picking = document.body.classList.contains('selecting') || document.body.classList.contains('home-open') || document.body.classList.contains('shop-open');
+    const picking = storyMission?.seated || document.body.classList.contains('selecting') || document.body.classList.contains('home-open') || document.body.classList.contains('shop-open') || document.body.classList.contains('mission-open');
     const delta = rawDelta * timeScale;
 
     // Validate lock-on target
     if (lockedEnemy && !lockedEnemy.alive) {
       lockedEnemy = fight.findLockTarget(controller.position, null);
     }
-    if (remoteLock && remoteLock.view.hp <= 0) remoteLock = null;
+    if (pendingDuelLock && onlineSession) {
+      const foe = onlineSession.enemies.get(pendingDuelLock);
+      if (foe) {
+        remoteLock = foe;
+        shoulderCamera.lockTarget = foe.model.position;
+        pendingDuelLock = null;
+      }
+    }
+    if (remoteLock && (remoteLock.view.hp <= 0 || remoteLock.model.position.distanceTo(controller.position) > 30)) remoteLock = null;
     shoulderCamera.lockTarget = remoteLock?.model.position ?? lockedEnemy?.controller.position ?? null;
 
     const alive = fight.heroAlive;
+    storyMission?.update(rawDelta, alive);
+    if ((trackerIn -= rawDelta) <= 0) { trackerIn = 0.25; missionTracker.update(); }
     nationIntro?.update(rawDelta);
-    townEconomy?.update(rawDelta, controller.position);
+    townEconomy?.update(rawDelta, controller.position, alive);
     for (const action of alive ? input.takeActions() : []) {
       if (action !== 'dodge') {
         heldCalm = false;
@@ -1495,7 +1602,9 @@ async function main(): Promise<void> {
       sustain.reset();
       fightHud.say('');
       if (zone) {
-        const spot = shrineState.wakeSpot(fallPosition ?? controller.position);
+        // A death inside a story fight wakes at its checkpoint; anywhere else, at the nearest lit shrine.
+        const checkpoint = storyMission?.checkpoint;
+        const spot = checkpoint ? { ...checkpoint, facing: SPAWN.facing } : shrineState.wakeSpot(fallPosition ?? controller.position);
         controller.place(spot.x, spot.y, spot.z);
         controller.facing = spot.facing;
         shoulderCamera.yaw = spot.facing + Math.PI;
@@ -1504,16 +1613,6 @@ async function main(): Promise<void> {
     shrineState.update(delta, controller.position, heroInFight(), playingOnline);
     if (!picking) nationalEncounters?.update(delta, controller.position, nightness.value);
     if (zone) {
-      const yardDist = Math.hypot(controller.position.x - 124, controller.position.z - -36);
-      if (!playingOnline && yardDist < 12 && !yardSpawned && fight.villainsReady && fight.enemies.filter(e => e.alive).length === 0) {
-        yardSpawned = true;
-        fight.spawnVillain({ x: 121, z: -38 }, 'brawler', 100);
-        fight.spawnVillain({ x: 127, z: -34 }, 'armed', 110);
-        notice("Master's Sparring Yard: Defeat the challengers! (K: summon partner)");
-      } else if (yardDist > 24) {
-        yardSpawned = false;
-      }
-
       streetChallenges?.update(delta, controller.position, alive, controller.facing);
 
       // --- [creatures: outlaw encounter evaluation in Sindr] ---
@@ -1564,7 +1663,7 @@ async function main(): Promise<void> {
     hero.getLimbWorldPosition('knee_r', kneeR);
     hero.getLimbWorldPosition('knee_l', kneeL);
     heroView.facing = controller.facing;
-    const rooted = combat.current !== null || combat.blocking;
+    const rooted = combat.current !== null || combat.blocking || airborne.holding;
     // Running needs stamina; out of it the hero walks.
     const wish = rooted ? { forward: 0, right: 0, running: false } : input.read();
     if (!sustain.canRun) wish.running = false;
@@ -1596,6 +1695,8 @@ async function main(): Promise<void> {
     }
 
     const animDelta = delta;
+    const airClip = bend.windskiffActive ? null
+      : airborne.update({ grounded: controller.grounded, rising: controller.rising, moving: controller.speed > 0.5, speed: controller.speed }, delta);
     drawn.lerpVectors(controller.previous, controller.position, alpha);
     if (bend.windskiffActive) drawn.y += 0.45;
     hero.model.position.copy(drawn);
@@ -1618,10 +1719,13 @@ async function main(): Promise<void> {
       }
       if (combat.blocking) {
         hero.anim.play('block', balance.combat.fade);
-      } else if (!combat.current && !controller.grounded) {
+      } else if (!combat.current && airClip) {
         turnStep = null;
-        hero.anim.play('jump', 0.12);
-        hero.anim.setSpeed('jump', 1.0);
+        if (airClip.restart) hero.anim.playOnce(airClip.name, 0.12);
+        else hero.anim.play(airClip.name, 0.12, airClip.loop);
+        hero.anim.setSpeed(airClip.name, airClip.speed);
+      } else if (storyMission?.acting || performance.now() < reachUntil) {
+        hero.anim.play('cast', 0.2, false);
       } else if (!combat.current && performance.now() > techniqueClipUntil) {
         const now = performance.now() / 1000;
         const pace = locomotionForSpeed(controller.speed);
@@ -1655,8 +1759,11 @@ async function main(): Promise<void> {
             turnReadyAt = now + 0.25;
           }
         } else {
-          // Standing still: the guard with a weapon drawn, the relaxed stand otherwise.
-          let clip: string = pace === 'idle' ? (sword.engaged ? 'idle_armed' : 'idle_relaxed') : pace;
+          // Standing still: the guard with a weapon drawn, the element's fighting stance while bending (the element
+          // is alight in the hands, so the body readies itself), the relaxed stand otherwise.
+          const stance = isLit && !isDim ? `stance_${kitElement.toLowerCase()}` : null;
+          let clip: string = pace === 'idle'
+            ? (sword.engaged ? 'idle_armed' : stance && hero.anim.duration(stance) > 0 ? stance : 'idle_relaxed') : pace;
           let clipSpeed = controller.speed;
           if (locked && pace === 'walk') {
             // Track relative to the chest: a sidestep gets the strafe walk, a backpedal runs the walk backwards.
@@ -1680,6 +1787,7 @@ async function main(): Promise<void> {
       }
     }
     hero.anim.update(animDelta);
+    if (storyMission?.seated) seatedPose(hero.model, drawn.y);
     sword.update(animDelta);
     if (bend.windskiffActive || performance.now() < lightningBareUntil) {
       if (sword.phase === 'armed') sword.forceSheathe();
@@ -1702,7 +1810,7 @@ async function main(): Promise<void> {
         if (spine) { spine.rotation.x = -0.15; }
       }
     } else {
-      hero.sword.visible = true;
+      hero.sword.visible = hero.carrying;
       if (wasWindskiffActive) {
         wasWindskiffActive = false;
         hero.anim.setSpeed('jump', 1.0);

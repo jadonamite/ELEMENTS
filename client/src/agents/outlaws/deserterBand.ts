@@ -8,6 +8,7 @@ import {
   type PlayerLocation,
   createDeserterBand,
   evaluateDeserterAmbush,
+  DESERTER_CAMP,
 } from '../../../../shared/src/agents/index.js';
 import { Enemy, type EnemyTemplate, type Quarry } from '../../enemy.js';
 
@@ -40,7 +41,7 @@ export class ClientDeserterBand {
     this.state = createDeserterBand(
       options.id ?? 'sindr_road_deserters',
       options.name ?? 'Slag Road Deserters',
-      options.campLocation ?? { x: 200, z: 5 }
+      options.campLocation ?? DESERTER_CAMP
     );
     this.onKill = options.onKill;
     this.onAlert = options.onAlert;
@@ -61,7 +62,7 @@ export class ClientDeserterBand {
     if (decision.action === 'ambush' && this.state.state !== 'ambushing') {
       this.state.state = 'ambushing';
       this.spawnAmbush(playerLocation);
-      this.onAlert?.(`Deserter band attacks on the road out of Sindr! (${decision.reason})`);
+      this.onAlert?.('Deserter band attacks on the road out of Sindr!');
     } else if (decision.action === 'flee' && this.state.state !== 'fleeing') {
       this.state.state = 'fleeing';
       for (const enemy of this.activeEnemies.values()) {

@@ -6,6 +6,10 @@ import type {
 } from './types.js';
 import { SINDR_HIDEOUT } from '../net/places.js';
 
+export const OUTLAW_CORPSE_SECONDS = 6;
+export const CLEARED_ENCOUNTER_CORPSE_SECONDS = 12;
+export const OUTLAW_FLEE_CAP_SECONDS = 15;
+
 export const GANG_DEFAULTS: OutlawLimits = {
   gangSizeMin: 2,
   gangSizeMax: 4,
@@ -18,6 +22,8 @@ export const GANG_DEFAULTS: OutlawLimits = {
   fleeHealthFraction: 0.30,
   reachDistance: 20,
   ambushCooldownSeconds: 45,
+  fleeCapSeconds: OUTLAW_FLEE_CAP_SECONDS,
+  corpseSeconds: OUTLAW_CORPSE_SECONDS,
 };
 
 export function createRobberGang(

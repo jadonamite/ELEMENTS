@@ -660,7 +660,8 @@ export class WorldLoot {
     for (const pile of piles) this.add(pile);
   }
 
-  update(dt: number, hero: Vector3): void {
+  /** Animates the piles; only a hero standing (`canPick`) picks up the ones in reach, never a fallen body. */
+  update(dt: number, hero: Vector3, canPick: boolean): void {
     this.time += dt;
 
     for (const [id, s] of this.shown) {
@@ -751,6 +752,7 @@ export class WorldLoot {
       void this.poll(hero.x, hero.z);
     }
 
+    if (!canPick) return;
     for (const s of this.shown.values()) {
       if (s.opening || this.time < s.retryAt) continue;
       if (Math.hypot(hero.x - s.pile.x, hero.z - s.pile.z) <= CLAIM_REACH) {

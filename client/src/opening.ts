@@ -19,6 +19,10 @@ import { drawNation, roll } from '../../shared/src/rising/roll.js';
 import type { RisingResult } from '../../shared/src/rising/types.js';
 import { playDrawingReveal, prepareDrawing, type DrawingKit } from './opening/drawing-reveal.js';
 import { compilesSettled, holdTurns } from './world/warmup.js';
+import { fadeVolume } from './opening/fade.js';
+
+/** How long the Drawing's score takes to fall silent after the player chooses who rises. */
+const MUSIC_FADE_OUT_MS = 1800;
 
 /**
  * Opening sequence, from Play Now: the age check, the opening film, the Drawing (85% Shaper across the four
@@ -81,6 +85,30 @@ export function parseBirthDate(day: string, month: string, year: string, today =
   if (date > today) return { ok: false, field: 'year', message: 'That date hasn\'t happened yet.' };
   const iso = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
   return { ok: true, iso };
+}
+
+/** The film's sizes, smallest first, with the screen width in device pixels each is made for and its bitrate. */
+const FILM_TIERS = [
+  { src: '/assets/film/opening-960.mp4', width: 960, mbps: 0.7 },
+  { src: '/assets/film/opening-1080p.mp4', width: 1920, mbps: 2.4 },
+  { src: '/assets/film/opening-1440p.mp4', width: 2560, mbps: 4.0 },
+] as const;
+
+/**
+ * The film size for this screen and connection. A phone-sized screen takes the smallest whatever its pixel density;
+ * a larger one takes the size its pixels can show. The film streams while the world downloads, so a connection that
+ * reports less than about twice a size's bitrate (or asks to save data) steps down until one fits.
+ */
+export function filmSource(
+  screen = { cssWidth: window.innerWidth, pixelRatio: window.devicePixelRatio || 1 },
+  link = (navigator as Navigator & { connection?: { downlink?: number; saveData?: boolean } }).connection,
+): string {
+  if (screen.cssWidth <= 900 || link?.saveData) return FILM_TIERS[0].src;
+  const pixels = screen.cssWidth * screen.pixelRatio;
+  let tier: 0 | 1 | 2 = pixels > 1920 ? 2 : 1;
+  const downlink = link?.downlink;
+  while (tier > 0 && downlink !== undefined && downlink > 0 && downlink < FILM_TIERS[tier].mbps * 2) tier = tier === 2 ? 1 : 0;
+  return FILM_TIERS[tier].src;
 }
 
 export class OpeningFlow {
@@ -152,12 +180,7 @@ export class OpeningFlow {
       return;
     }
 
-    const saved = getStoredDrawing();
-    if (saved && getGuestTicket()) {
-      this.close(saved);
-      return;
-    }
-    this.proceedAfterLogin();
+    this.renderLoginStep();
   }
 
   private async attemptSessionResume(token: string): Promise<void> {
@@ -334,10 +357,9 @@ export class OpeningFlow {
   /** The opening film, start to finish. It hands over to the Drawing as the elements surge. */
   private renderFilm(): void {
     this.cleanupSubviews();
-    const small = window.matchMedia('(max-width: 900px)').matches;
     this.container.innerHTML = `
       <div class="opening-film">
-        <video class="opening-film-video" playsinline preload="auto" src="/assets/film/opening-${small ? 960 : 1470}.mp4" aria-label="The opening film"></video>
+        <video class="opening-film-video" playsinline preload="auto" src="${filmSource()}" aria-label="The opening film"></video>
         <button type="button" class="opening-button opening-film-begin" hidden>Begin</button>
       </div>`;
     this.container.classList.add('is-film');
@@ -416,23 +438,12 @@ export class OpeningFlow {
         this.onCharacter(config);
         this.container.querySelector('.draw-stage')?.classList.add('leaving');
         this.showing = null;
-        this.fadeMusic(3000);
-        setTimeout(() => this.close(result), 1200);
+        // The score is gone before the world opens: the game starts in its own sound, never under the music.
+        const music = this.music;
+        if (!music) { setTimeout(() => this.close(result), 1200); return; }
+        void fadeVolume(music, 0, MUSIC_FADE_OUT_MS).then(() => { music.pause(); this.close(result); });
       }, { once: true });
     });
-  }
-
-  private fadeMusic(ms: number): void {
-    const music = this.music;
-    if (!music) return;
-    const from = music.volume, start = performance.now();
-    const step = (now: number): void => {
-      const k = Math.min(1, (now - start) / ms);
-      music.volume = from * (1 - k);
-      if (k < 1) requestAnimationFrame(step);
-      else music.pause();
-    };
-    requestAnimationFrame(step);
   }
 
   private close(result: DrawingResult): void {

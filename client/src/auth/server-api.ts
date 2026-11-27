@@ -92,6 +92,14 @@ export function isOfflineMode(): boolean {
   return new URLSearchParams(window.location.search).has('offline');
 }
 
+/**
+ * Online play is the default when a game server exists and the player is signed in.
+ * ?offline keeps browser fights; ?online forces online even if unauthenticated.
+ */
+export function shouldPlayOnline(params: URLSearchParams, token: string | null = getStoredAuthToken()): boolean {
+  return hasGameServer() && !params.has('offline') && (Boolean(token) || params.has('online'));
+}
+
 export function getServerUrl(): string {
   if (!hasGameServer()) return '';
   if (typeof window === 'undefined') return 'http://127.0.0.1:2567';

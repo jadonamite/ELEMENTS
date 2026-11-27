@@ -6,6 +6,10 @@ import {
   shrineAt,
 } from '../../../shared/src/index.js';
 import type { ShrineState } from '../shrine-state.js';
+import type { LandImage } from '../world/land-map.js';
+import { mapPercent, nationMapMarkup, paintNationMap } from './nation-map.js';
+import { IGNIS } from '../../../shared/src/world/ignis/coordinates.js';
+import { SETTLEMENTS } from '../../../shared/src/world/ignis/settlements.js';
 import type { WaypointDropTarget } from '../story/waypoint-marker.js';
 export type MapRegion = 'IGNIS' | 'AQUES' | 'TERRA' | 'AURA' | 'CHROMARA';
 
@@ -14,11 +18,18 @@ export interface GlobalMapOptions {
   navigateToSindr: () => void;
   shrineState?: ShrineState | undefined;
   getPlayerPosition?: (() => { x: number; y: number; z: number }) | undefined;
+  /** Which way the hero faces: forward is (sin, cos) on x and z. */
+  getPlayerFacing?: (() => number) | undefined;
+  /** The nation's baked ground, once the game has made it. */
+  getLandImage?: (() => LandImage | null) | undefined;
   getDropTarget?: (() => WaypointDropTarget | null) | undefined;
   travel?: ((shrineId: string) => void | string | Promise<void | string>) | undefined;
   onNotice?: ((text: string) => void) | undefined;
   close?: (() => void) | undefined;
 }
+
+/** Closest zoom: the ground image is 16 m a pixel, about twice as fine as a laptop-sized map; past 4x it only blurs. */
+const MAX_ZOOM = 4;
 
 const REGIONS: ReadonlyArray<{
   id: MapRegion;
@@ -27,39 +38,32 @@ const REGIONS: ReadonlyArray<{
   detail: string;
   places: readonly string[];
   ready: boolean;
-  position: string;
 }> = [
-  { id: 'IGNIS', name: 'IGNIS', subtitle: 'The forge nation', detail: 'Sindr is the playable region: an 800-metre route from the Shrine of Embers through the town, out along Gorge Road and to the East Border Fort.', places: ['Shrine of Embers', 'Sindr', "Master's Hall", "Brandr's Keep", 'Gorge Road', 'Slag Barrens', 'East Border Fort'], ready: true, position: 'ignis' },
-  { id: 'AQUES', name: 'AQUES', subtitle: 'The river nation', detail: 'The nation is part of the world design. Its regional map and travel route are not in this build yet.', places: ['River delta', 'Glacial fjord', 'Polar sanctuary'], ready: false, position: 'aques' },
-  { id: 'TERRA', name: 'TERRA', subtitle: 'The ochre nation', detail: 'The nation is part of the world design. Its regional map and travel route are not in this build yet.', places: ['Canyon fortress', 'Quarry'], ready: false, position: 'terra' },
-  { id: 'AURA', name: 'AURA', subtitle: 'The high nation', detail: 'The nation is part of the world design. Its regional map and travel route are not in this build yet.', places: ['High spire sanctuary'], ready: false, position: 'aura' },
-  { id: 'CHROMARA', name: 'CHROMARA', subtitle: 'The neutral city', detail: 'The central city holds the main market, the Edict, the Lord’s treasury and the world boss. This location is not playable in the current build.', places: ['The main market', 'The Edict', 'The treasury', 'World boss'], ready: false, position: 'chromara' },
+  { id: 'IGNIS', name: 'IGNIS', subtitle: 'The forge nation', detail: 'Sixteen kilometres of ash, pine and lava from the East Border Fort to the sea. Light a shrine to wake there after a fall, and travel between the ones you have lit.', places: SETTLEMENTS.map(s => s.name), ready: true },
+  { id: 'AQUES', name: 'AQUES', subtitle: 'The river nation', detail: 'The nation is part of the world design. Its regional map and travel route are not in this build yet.', places: ['River delta', 'Glacial fjord', 'Polar sanctuary'], ready: false },
+  { id: 'TERRA', name: 'TERRA', subtitle: 'The ochre nation', detail: 'The nation is part of the world design. Its regional map and travel route are not in this build yet.', places: ['Canyon fortress', 'Quarry'], ready: false },
+  { id: 'AURA', name: 'AURA', subtitle: 'The high nation', detail: 'The nation is part of the world design. Its regional map and travel route are not in this build yet.', places: ['High spire sanctuary'], ready: false },
+  { id: 'CHROMARA', name: 'CHROMARA', subtitle: 'The neutral city', detail: 'The central city holds the main market, the Edict, the Lord’s treasury and the world boss. This location is not playable in the current build.', places: ['The main market', 'The Edict', 'The treasury', 'World boss'], ready: false },
 ];
 
 export function globalMapMarkup(inTown: boolean): string {
   const current = inTown ? 'IGNIS' : '';
   return `
     <section class="atlas-screen" aria-label="World map">
-      <div class="atlas-map" role="group" aria-label="Schematic map of the four nations around Chromara">
-        <div class="atlas-layer">
-          <img class="atlas-art" decoding="async" data-src="/assets/ui/elements-world-atlas.png" alt="Illustrated world with volcanic, icy, mountainous and canyon regions around a central city" />
-          <div class="atlas-wash" aria-hidden="true"></div>
-          ${REGIONS.map(region => `
-          <button type="button" class="atlas-region atlas-${region.position}${region.id === current ? ' is-current' : ''}" data-region="${region.id}" aria-pressed="${region.id === (current || 'CHROMARA')}" aria-label="${region.name}, ${region.subtitle}${region.ready ? ', available now' : ', not available yet'}">
-            <span class="atlas-region-name">${region.name}</span>
-            <span class="atlas-region-subtitle">${region.subtitle}</span>
-            ${region.id === current ? '<span class="atlas-current">Current region</span>' : ''}
-          </button>`).join('')}
-        </div>
+      <div class="atlas-map" role="group" aria-label="Map of Ignis to scale">
+        <div class="atlas-layer">${nationMapMarkup()}</div>
         <div class="atlas-zoom" role="group" aria-label="Map zoom controls">
           <button type="button" class="atlas-zoom-out" aria-label="Zoom out">−</button>
           <output class="atlas-zoom-level" aria-live="polite">100%</output>
           <button type="button" class="atlas-zoom-in" aria-label="Zoom in">+</button>
           <button type="button" class="atlas-zoom-reset">Reset</button>
         </div>
-        <span class="atlas-note">Schematic world view, not to scale</span>
+        <div class="atlas-scale" aria-hidden="true"><i></i><span></span></div>
       </div>
       <aside class="atlas-detail" aria-live="polite">
+        <div class="atlas-nations" role="group" aria-label="Nations">
+          ${REGIONS.map(region => `<button type="button" class="atlas-region${region.id === current ? ' is-current' : ''}" data-region="${region.id}" aria-pressed="${region.id === (current || 'CHROMARA')}">${region.name}</button>`).join('')}
+        </div>
         <div class="atlas-detail-top"><span class="atlas-kicker">World atlas</span><span class="atlas-status"></span></div>
         <h2 class="atlas-title"></h2>
         <p class="atlas-description"></p>
@@ -126,8 +130,11 @@ export function bindGlobalMap(
     panX = clamp(panX, bounds.width * (1 - scale), 0);
     panY = clamp(panY, bounds.height * (1 - scale), 0);
     layer.style.transform = `translate(${panX}px, ${panY}px) scale(${scale})`;
+    // Pins, labels and markers keep their size on screen while the land zooms under them.
+    layer.style.setProperty('--inv', String(1 / scale));
     if (zoomLevel) zoomLevel.value = `${Math.round(scale * 100)}%`;
     map.classList.toggle('is-zoomed', scale > 1.01);
+    drawScale();
   };
   const syncVisualTransform = (): void => {
     if (!layer) return;
@@ -145,7 +152,7 @@ export function bindGlobalMap(
     if (!map) return;
     syncVisualTransform();
     const rect = map.getBoundingClientRect();
-    const next = clamp(nextScale, 1, 2.4);
+    const next = clamp(nextScale, 1, MAX_ZOOM);
     const worldX = (x - rect.left - panX) / scale;
     const worldY = (y - rect.top - panY) / scale;
     scale = next;
@@ -153,17 +160,76 @@ export function bindGlobalMap(
     panY = y - rect.top - worldY * scale;
     paint();
   };
-  const focusRegion = (button: HTMLButtonElement): void => {
-    if (!map) return;
-    syncVisualTransform();
-    const rect = map.getBoundingClientRect();
-    const target = button.getBoundingClientRect();
-    const localX = ((target.left + target.width / 2) - rect.left - panX) / scale;
-    const localY = ((target.top + target.height / 2) - rect.top - panY) / scale;
-    scale = 1.75;
-    panX = rect.width / 2 - localX * scale;
-    panY = rect.height / 2 - localY * scale;
-    paint();
+  const nation = root.querySelector<HTMLElement>('.nation-map');
+  const ground = root.querySelector<HTMLCanvasElement>('.nation-ground');
+  const pending = root.querySelector<HTMLElement>('.nation-pending');
+  const you = root.querySelector<HTMLElement>('.nation-you');
+  const dropPin = root.querySelector<HTMLElement>('.nation-drop');
+  const scaleBar = root.querySelector<HTMLElement>('.atlas-scale');
+  const pins = [...root.querySelectorAll<HTMLButtonElement>('.nation-shrine')];
+  let drawnStep = Infinity;
+  /** Fits the whole nation inside the map area, centred, before any zoom. */
+  const fit = (): void => {
+    if (!map || !nation) return;
+    const { width, height } = map.getBoundingClientRect();
+    const k = Math.min(width / IGNIS.width, height / IGNIS.depth);
+    nation.style.width = `${IGNIS.width * k}px`;
+    nation.style.height = `${IGNIS.depth * k}px`;
+  };
+  /** A bar of a round distance, 60 to 150 px long at the current zoom. */
+  function drawScale(): void {
+    if (!scaleBar || !nation) return;
+    // From the fitted width and the zoom it is heading to, not the box mid-animation.
+    const pxPerMetre = ((parseFloat(nation.style.width) || 1) * scale) / IGNIS.width;
+    const metres = [250, 500, 1000, 2000, 5000].find(m => m * pxPerMetre >= 60) ?? 5000;
+    (scaleBar.firstElementChild as HTMLElement).style.width = `${Math.round(metres * pxPerMetre)}px`;
+    scaleBar.lastElementChild!.textContent = metres >= 1000 ? `${metres / 1000} km` : `${metres} m`;
+  }
+  /** Paints the ground from the game's bake; a finer bake replaces a coarser one. */
+  const drawGround = (): void => {
+    const image = options.getLandImage?.();
+    if (pending) pending.textContent = image ? '' : options.getLandImage ? 'Charting Ignis' : 'The map of Ignis is drawn once you are in the nation';
+    if (!image || !ground || image.step >= drawnStep) return;
+    ground.width = image.nx;
+    ground.height = image.nz;
+    const ctx = ground.getContext('2d');
+    if (!ctx) return;
+    const pixels = ctx.createImageData(image.nx, image.nz);
+    paintNationMap(image, pixels.data);
+    ctx.putImageData(pixels, 0, 0);
+    drawnStep = image.step;
+  };
+  /** The player's arrow, their drop or its holder, and each shrine's lit state. */
+  const placeMarkers = (): void => {
+    const lit = options.shrineState?.lit ?? new Set([FIRST_SHRINE]);
+    for (const pin of pins) {
+      const shrine = SHRINES.find(s => s.id === pin.dataset.shrine);
+      const isLit = lit.has(pin.dataset.shrine ?? '');
+      pin.classList.toggle('is-lit', isLit);
+      pin.setAttribute('aria-label', `${shrine?.name ?? 'Shrine'}, ${isLit ? 'lit' : 'unlit'}`);
+    }
+    const at = (scene: { x: number; z: number }): { left: number; top: number } =>
+      mapPercent(scene.x + LEGACY_SINDR_ORIGIN.x, scene.z + LEGACY_SINDR_ORIGIN.z);
+    const player = inTown ? options.getPlayerPosition?.() : undefined;
+    if (you) {
+      you.hidden = !player;
+      if (player) {
+        const p = at(player);
+        you.style.left = `${p.left}%`; you.style.top = `${p.top}%`;
+        // Forward is (sin, cos) on x and z; the map draws z downward, so the arrow turns by pi minus facing.
+        you.style.setProperty('--turn', `${Math.PI - (options.getPlayerFacing?.() ?? Math.PI)}rad`);
+      }
+    }
+    const drop = options.getDropTarget?.();
+    if (dropPin) {
+      const live = !!drop && drop.expiresAt > Date.now();
+      dropPin.hidden = !live;
+      if (live) {
+        const p = at(drop.getPosition());
+        dropPin.style.left = `${p.left}%`; dropPin.style.top = `${p.top}%`;
+        dropPin.classList.toggle('is-outlaw', drop.kind === 'outlaw');
+      }
+    }
   };
   const select = (id: MapRegion): void => {
     currentSelected = id;
@@ -225,6 +291,7 @@ export function bindGlobalMap(
           const isLit = options.shrineState ? options.shrineState.isLit(s.id) : (s.id === FIRST_SHRINE);
           const li = document.createElement('li');
           li.className = `atlas-shrine-item ${isLit ? 'is-lit' : 'is-dim'}`;
+          li.dataset.shrine = s.id;
           const info = document.createElement('span');
           info.className = 'atlas-shrine-info';
           const marker = document.createElement('span');
@@ -294,43 +361,77 @@ export function bindGlobalMap(
     enter.disabled = inTown && region.ready;
     travelNote.hidden = region.ready;
   };
-  buttons.forEach(button => button.addEventListener('click', () => {
-    select(button.dataset.region as MapRegion);
-    focusRegion(button);
-  }));
+  buttons.forEach(button => button.addEventListener('click', () => select(button.dataset.region as MapRegion)));
   zoomIn?.addEventListener('click', () => {
     if (!map) return;
     const rect = map.getBoundingClientRect();
-    zoomAt(scale + 0.25, rect.left + rect.width / 2, rect.top + rect.height / 2);
+    zoomAt(scale * 1.5, rect.left + rect.width / 2, rect.top + rect.height / 2);
   });
   zoomOut?.addEventListener('click', () => {
     if (!map) return;
     const rect = map.getBoundingClientRect();
-    zoomAt(scale - 0.25, rect.left + rect.width / 2, rect.top + rect.height / 2);
+    zoomAt(scale / 1.5, rect.left + rect.width / 2, rect.top + rect.height / 2);
   });
   zoomReset?.addEventListener('click', () => { scale = 1; panX = 0; panY = 0; paint(); });
   map?.addEventListener('wheel', event => {
     event.preventDefault();
-    zoomAt(scale + (event.deltaY < 0 ? 0.12 : -0.12), event.clientX, event.clientY);
+    zoomAt(scale * (event.deltaY < 0 ? 1.15 : 1 / 1.15), event.clientX, event.clientY);
   }, { passive: false });
+  // One finger or the mouse drags a zoomed map; two fingers pinch.
+  const touches = new Map<number, { x: number; y: number }>();
+  let pinch: { distance: number; scale: number } | undefined;
   map?.addEventListener('pointerdown', event => {
-    if (scale <= 1.01 || (event.target as HTMLElement).closest('button')) return;
-    drag = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, panX, panY };
+    if ((event.target as HTMLElement).closest('button')) return;
+    touches.set(event.pointerId, { x: event.clientX, y: event.clientY });
     map.setPointerCapture(event.pointerId);
+    if (touches.size === 2) {
+      const [a, b] = [...touches.values()];
+      pinch = { distance: Math.hypot(a!.x - b!.x, a!.y - b!.y), scale };
+      drag = undefined;
+    } else if (scale > 1.01) {
+      drag = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, panX, panY };
+    }
   });
   map?.addEventListener('pointermove', event => {
+    if (!touches.has(event.pointerId)) return;
+    touches.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (pinch && touches.size === 2) {
+      const [a, b] = [...touches.values()];
+      zoomAt(pinch.scale * Math.hypot(a!.x - b!.x, a!.y - b!.y) / pinch.distance, (a!.x + b!.x) / 2, (a!.y + b!.y) / 2);
+      return;
+    }
     if (!drag || drag.pointerId !== event.pointerId) return;
     panX = drag.panX + event.clientX - drag.x;
     panY = drag.panY + event.clientY - drag.y;
     paint();
   });
-  const endDrag = (event: PointerEvent): void => { if (drag?.pointerId === event.pointerId) drag = undefined; };
+  const endDrag = (event: PointerEvent): void => {
+    touches.delete(event.pointerId);
+    if (touches.size < 2) pinch = undefined;
+    if (drag?.pointerId === event.pointerId) drag = undefined;
+  };
   map?.addEventListener('pointerup', endDrag);
   map?.addEventListener('pointercancel', endDrag);
+  // A shrine pin opens Ignis in the panel with that shrine picked out in the list.
+  for (const pin of pins) pin.addEventListener('click', () => {
+    select('IGNIS');
+    for (const item of root.querySelectorAll<HTMLElement>('.atlas-shrine-item')) item.classList.toggle('is-picked', item.dataset.shrine === pin.dataset.shrine);
+    pins.forEach(p => p.classList.toggle('is-picked', p === pin));
+    root.querySelector<HTMLElement>(`.atlas-shrine-item[data-shrine="${pin.dataset.shrine}"]`)?.scrollIntoView({ block: 'nearest' });
+  });
+  const resize = new ResizeObserver(() => { fit(); paint(); });
+  if (map) resize.observe(map);
   enter?.addEventListener('click', navigateToSindr);
   root.querySelector('.atlas-market')?.addEventListener('click', () => {
     void import('../economy/market-board.js').then(m => m.openMarketBoard());
   });
-  select(inTown ? 'IGNIS' : 'CHROMARA');
-  return { refresh: () => select(currentSelected) };
+  const refresh = (): void => {
+    select(currentSelected);
+    drawGround();
+    placeMarkers();
+    fit();
+    paint();
+  };
+  refresh();
+  return { refresh };
 }

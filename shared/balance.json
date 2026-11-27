@@ -1122,6 +1122,10 @@
       "waterVulnerability": 1.5
     },
     "outlaws": {
+      "corpseSeconds": 6,
+      "clearedCorpseSeconds": 12,
+      "fleeCapSeconds": 15,
+      "ambushCooldownSeconds": 45,
       "robberGangs": {
         "gangSizeMin": 2,
         "gangSizeMax": 4,
@@ -1133,7 +1137,9 @@
         "nightAmbushOdds": 0.85,
         "fleeHealthFraction": 0.3,
         "reachDistance": 20,
-        "ambushCooldownSeconds": 45
+        "ambushCooldownSeconds": 45,
+        "fleeCapSeconds": 15,
+        "corpseSeconds": 6
       },
       "deserterBands": {
         "bandSizeMin": 3,
@@ -1141,6 +1147,13 @@
         "litFraction": 0.2,
         "roadReachDistance": 30,
         "baseHealth": 140,
+        "ambushCooldownSeconds": 45,
+        "fleeCapSeconds": 15,
+        "corpseSeconds": 6,
+        "campLocation": {
+          "x": 200,
+          "z": 5
+        },
         "weapons": [
           "sword",
           "club"
@@ -2178,6 +2191,9 @@
       "timeLimitSeconds": 300
     },
     "bannedNameWords": []
+  },
+  "story": {
+    "arrivalDrop": 14
   },
   "speech": {
     "traffic": {

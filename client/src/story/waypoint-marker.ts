@@ -79,6 +79,10 @@ export class WaypointMarker {
     }
   }
 
+  get currentDropTarget(): WaypointDropTarget | null {
+    return this.dropTarget;
+  }
+
   setDropTarget(target: WaypointDropTarget | null): void {
     this.dropTarget = target;
     if (target) {

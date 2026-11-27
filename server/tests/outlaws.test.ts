@@ -130,6 +130,14 @@ test('ServerRobberGang: heavy purse at night in an alley triggers ambush sequenc
   const snap = world.snapshot(3.0);
   const robberTuples = snap.e.filter((tuple) => gang.activeEnemyIds.has(tuple[0] as string));
   assert.equal(robberTuples.length, gang.activeEnemyIds.size);
+
+  // The robbers set on her fight: half a second in, none stands idle; within a few seconds they hurt her.
+  let hurt = 0;
+  for (let t = 3; t < 10; t += 0.05) {
+    for (const e of world.step(0.05, t)) if (e.type === 'hurt' && e.to === 'session_a') hurt++;
+    if (Math.abs(t - 3.5) < 0.025) for (const id of gang.activeEnemyIds) assert.notEqual(world.enemies.get(id)!.state, 'idle', `${id} engaged`);
+  }
+  assert.ok(hurt > 0, 'the ambush lands blows');
 });
 
 test('ServerRobberGang: defeating a robber drops loot through ZoneEconomy', () => {

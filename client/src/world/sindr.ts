@@ -9,7 +9,7 @@ import { SINDR_ANCHORS, type SindrAnchor } from '../../../shared/src/world/ignis
 import { MARKET_SLICE } from '../../../shared/src/world/ignis/market-slice.js';
 import { buildMarket } from './market.js';
 import { stairRun, stairs } from './stairs.js';
-import { compoundWall, hall, roofedGate, stall, townHouse, well, type Rank } from './style-kit.js';
+import { compoundWall, hall, registrarDesk, roofedGate, stall, townHouse, well, type Rank } from './style-kit.js';
 import { awning, clutter, handCart, lampPost, lanternString, paperLantern, parkedCart, paveStreet, runnel, streetMarket, timberStack, wetPatch, type Strip } from './street.js';
 import { dressTerrace, planter, retainingWall, terraceTop } from './walls.js';
 
@@ -71,10 +71,17 @@ export const PEAKS: Peak[] = [
   { x: KEEP.x, z: KEEP.z - 8, radius: 48, height: 46 },
 ];
 
+/** The shrine's stone floor: its radius, and the height of its top, metres. */
+const SHRINE_R = 16;
+const SHRINE_FLOOR_TOP = 0.01;
+
 /** Ground people walk on that is not built by the town itself: the shrine, the roads, the outer zones. */
 const BUILT_GROUND: Area[] = [
   circleArea('shrine', 0, 0, 22),
-  rectArea('shrine-road', { x0: 10, x1: 60, z0: -8, z1: 8 }),
+  // The shrine's stone floor is a slab: feet stand on its top, the land lies under it and never shows through.
+  { ...circleArea('shrine-floor', 0, 0, SHRINE_R, SHRINE_FLOOR_TOP), ground: -0.25 },
+  // The road's ground starts at the shrine's edge, so its dirt never covers the shrine's stone floor.
+  rectArea('shrine-road', { x0: SHRINE_R, x1: 60, z0: -8, z1: 8 }),
   rectArea('cinder-row', { x0: 48, x1: 228, z0: -STREET.half, z1: STREET.half }),
   rectArea('north-plots', { x0: 48, x1: 228, z0: -21, z1: -STREET.half }),
   rectArea('south-quarter', { x0: 48, x1: 228, z0: STREET.half, z1: 56 }),
@@ -99,7 +106,6 @@ export function sindrGround(townAreas: Area[], legacyEast = false): Levels {
 const EAST = Math.PI / 2, WEST = -Math.PI / 2;
 /** The lane from Cinder Row south to the Great Forge, between the west houses and the market's first shop. */
 const FORGE_LANE = { x0: 79, x1: MARKET_SLICE.street.x0 };
-const SHRINE_R = 16;
 
 /**
  * Builds the town and returns the walkable ground it adds (terraces, flights, the keep road).
@@ -110,6 +116,8 @@ export function buildSindr(b: WorldBuilder): Area[] {
   const areas: Area[] = [];
   shrine(b);
   road(b);
+  const desk = anchor('registrar_desk');
+  registrarDesk(b, desk.x, desk.z, desk.y, desk.yaw);
   cinderRow(b, rand);
   areas.push(...buildMarket(b, rand));
   rise(b, rand, areas);
@@ -296,9 +304,14 @@ function paveLane(b: WorldBuilder, zSouth: number, zNorth: number, y: number, ra
 function houseAlong(b: WorldBuilder, front: number, side: -1 | 1, za: number, zb: number, y: number, rank: Rank, rand: () => number): void {
   const w = Math.abs(zb - za), d = 7;
   if (w < 4) return;
-  const shop = rank !== 'common' && rand() < 0.6;
+  const x = front + side * d / 2, z = (za + zb) / 2, yaw = side < 0 ? EAST : WEST;
+  // A shop counter in the town's anchors makes this house that shop, its keeper standing at the counter.
+  const counter = SINDR_ANCHORS.find(a => a.kind === 'counter' && Math.abs(a.y - y) < 0.6
+    && Math.abs(a.x - x) < d / 2 && a.z > Math.min(za, zb) && a.z < Math.max(za, zb));
+  const shop = (rank !== 'common' && rand() < 0.6) || counter !== undefined;
+  const keeper = counter ? (counter.x - x) * Math.cos(yaw) - (counter.z - z) * Math.sin(yaw) : undefined;
   townHouse(b, {
-    x: front + side * d / 2, z: (za + zb) / 2, y, yaw: side < 0 ? EAST : WEST, w: w - 0.1, d, floors: 2, rank, shop,
+    x, z, y, yaw, w: w - 0.1, d, floors: 2, rank, shop, ...(keeper !== undefined ? { keeper } : {}),
     balcony: rand() < 0.6, sign: rand() < 0.7 ? 2 + Math.floor(rand() * 3) : 0, awning: shop, lantern: rank !== 'common' || rand() < 0.4,
     footing: 3.2,
   }, rand);
@@ -445,6 +458,13 @@ function shrine(b: WorldBuilder): void {
   // Base floor discs
   b.add('pale_stone', new CylinderGeometry(SHRINE_R, SHRINE_R, 0.2, 48), new Matrix4().makeTranslation(0, -0.09, 0));
   b.add('basalt_cobblestone', new CylinderGeometry(4.2, 4.2, 0.2, 32), new Matrix4().makeTranslation(0, -0.08, 0));
+  // The land lies under the floor (BUILT_GROUND 'shrine-floor'), so feet stand on the stone: eight crossed slabs
+  // cover the disc, their corners hidden under the terraces.
+  for (let k = 0; k < 8; k++) {
+    b.at(0, 0, (k * Math.PI) / 8);
+    b.solid(0, SHRINE_FLOOR_TOP - 0.1, 0, SHRINE_R * 2, 0.2, SHRINE_R * 2 * Math.sin(Math.PI / 8));
+  }
+  b.at(0, 0, 0);
 
   // Sunken: three basalt terraces ring the floor, open to the east where the road leaves.
   const segments = 40;
