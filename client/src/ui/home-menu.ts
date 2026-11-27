@@ -1,6 +1,7 @@
 import './home-menu.css';
 import type { Controls } from '../controls/index.js';
 import { globalMapMarkup, bindGlobalMap } from './global-map.js';
+import type { LandImage } from '../world/land-map.js';
 import { abilitiesMarkup, bindAbilities } from './abilities-screen.js';
 import type { ShrineState } from '../shrine-state.js';
 import type { WaypointDropTarget } from '../story/waypoint-marker.js';
@@ -12,6 +13,8 @@ export interface HomeMenuOptions {
   onOpenCreator: () => void;
   shrineState?: ShrineState | undefined;
   getPlayerPosition?: (() => { x: number; y: number; z: number }) | undefined;
+  getPlayerFacing?: (() => number) | undefined;
+  getLandImage?: (() => LandImage | null) | undefined;
   getDropTarget?: (() => WaypointDropTarget | null) | undefined;
   travel?: ((shrineId: string) => void | string | Promise<void | string>) | undefined;
   onNotice?: ((text: string) => void) | undefined;
@@ -58,7 +61,8 @@ export class HomeMenu {
         </div>
 
         <nav class="home-menu-nav" aria-label="Menu tabs">
-          <button type="button" class="home-nav-tab active" data-tab="map">Map</button>
+          <button type="button" class="home-nav-tab active" data-tab="missions">Missions</button>
+          <button type="button" class="home-nav-tab" data-tab="map">Map</button>
           <button type="button" class="home-nav-tab" data-tab="abilities">Abilities</button>
           <button type="button" class="home-nav-tab" data-tab="modes">World & Modes</button>
           <button type="button" class="home-nav-tab" data-tab="fighter">Fighter & Character</button>
@@ -67,7 +71,8 @@ export class HomeMenu {
         </nav>
 
         <div class="home-menu-body">
-          <div class="home-tab-pane active" id="pane-map">${globalMapMarkup(options.inTown)}</div>
+          <div class="home-tab-pane active" id="pane-missions"><div class="mission-journal"></div></div>
+          <div class="home-tab-pane" id="pane-map">${globalMapMarkup(options.inTown)}</div>
           <div class="home-tab-pane" id="pane-abilities">${abilitiesMarkup(character.element, character.isDim, character.tier)}</div>
           <div class="home-tab-pane" id="pane-help"><div class="controls-help"></div></div>
           <div class="home-tab-pane" id="pane-modes">
@@ -193,6 +198,8 @@ export class HomeMenu {
       navigateToSindr: () => this.navigate({ town: '' }, ['arena']),
       shrineState: options.shrineState,
       getPlayerPosition: options.getPlayerPosition,
+      getPlayerFacing: options.getPlayerFacing,
+      getLandImage: options.getLandImage,
       getDropTarget: options.getDropTarget,
       travel: options.travel,
       onNotice: options.onNotice,
@@ -286,6 +293,8 @@ export class HomeMenu {
   }
 
   mountControls(controls: Controls): void { controls.mountHelp(this.overlay.querySelector('.controls-help')!); }
+  /** The Missions pane, which the tracker fills with the journal. */
+  get journal(): HTMLElement { return this.overlay.querySelector<HTMLElement>('.mission-journal')!; }
   toggle(): void { if (this.isOpen) this.close(); else this.open(); }
 
   private refreshAbilities(): void {

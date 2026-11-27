@@ -27,6 +27,8 @@ export interface TownHouseSpec {
   rank: Rank;
   /** Open shop front with a counter and a cloth over the door. */
   shop?: boolean;
+  /** Where along the front the shop's keeper stands, house metres from its centre; unset, anywhere behind the counter. */
+  keeper?: number;
   /** A lantern by the door (lit at dusk). */
   lantern?: boolean;
   /** Door offset along the front; random if missing. */
@@ -110,7 +112,8 @@ export function townHouse(b: WorldBuilder, h: TownHouseSpec, rand: () => number)
       b.box(frontTimber, -ow / 2 + (k + 0.5) * (ow / 4), P + G - 0.6, front + 0.02, ow / 4 - 0.06, 0.75, 0.02);
     }
     b.light(0, P + 2, front - 0.8, 0xffa060, 4, 6, 0.1);
-    b.post('keeper', (rand() - 0.5) * (ow - 1.2), front - 1.2, 0, P);
+    const anywhere = (rand() - 0.5) * (ow - 1.2);
+    b.post('keeper', h.keeper ?? anywhere, front - 1.2, 0, P);
     if (!h.wares) b.browseAt((rand() - 0.5) * (ow - 1.6), front + 0.9, Math.PI);
     if (h.rank !== 'common') merchantFront(b, 0, ow, Math.min(2.6, w - 1.6), P + G, front);
   } else {
@@ -418,6 +421,51 @@ export function stall(b: WorldBuilder, x: number, z: number, y: number, yaw: num
   b.at(0, 0, 0);
 }
 
+/** A home meal stall with a visible bowl sign, cookware, steam and a nearby customer bench. */
+export function homeMealStall(b: WorldBuilder, x: number, z: number, y: number, yaw: number, seat: { x: number; y: number; z: number }): void {
+  b.at(x, z, yaw, y);
+  for (const px of [-2.2, 2.2]) for (const pz of [-1.3, 1.3]) {
+    b.box('charred_timber_beams', px, 1.3, pz, 0.16, 2.6, 0.16);
+  }
+  b.box('indigo_cloth', 0, 2.75, 0.2, 5.2, 0.08, 3.6, { x: 0.18 });
+  b.box('red_lacquer', 0, 2.42, 2.02, 5.2, 0.32, 0.08);
+
+  for (const sx of [-1.4, 1.4]) {
+    b.box('charred_timber_beams', sx, 0.95, 1.2, 1.6, 0.12, 0.9);
+    b.box('charred_timber_beams', sx, 0.5, 1.45, 1.6, 0.9, 0.08);
+    b.solid(sx, 0.55, 1.2, 1.6, 1.1, 0.9);
+  }
+
+  b.box('charred_timber_beams', 0, 3.38, 2.08, 1.45, 0.95, 0.14);
+  b.box('red_lacquer', 0, 3.38, 2.17, 1.3, 0.8, 0.05);
+  b.box('pale_stone', 0, 3.63, 2.21, 0.78, 0.09, 0.06);
+  b.box('pale_stone', -0.31, 3.43, 2.21, 0.09, 0.36, 0.06, { z: 0.5 });
+  b.box('pale_stone', 0.31, 3.43, 2.21, 0.09, 0.36, 0.06, { z: -0.5 });
+  b.box('pale_stone', 0, 3.24, 2.21, 0.18, 0.08, 0.06);
+  for (const sx of [-0.16, 0, 0.16]) b.box('gold_trim', sx, 3.86, 2.21, 0.05, 0.2, 0.06, { z: sx * 1.1 });
+
+  b.box('charred_timber_beams', 0, 0.48, -0.55, 1.3, 0.92, 0.9);
+  b.cylinder('terracotta', 0, 1.12, -0.55, 0.38, 0.31, 0.38, 12);
+  b.cylinder('gold_trim', 0, 1.34, -0.55, 0.42, 0.42, 0.07, 16);
+  for (const sx of [-1.25, 1.25]) {
+    b.cylinder('terracotta', sx, 1.08, 1.18, 0.2, 0.25, 0.14, 12);
+    b.cylinder('pale_stone', sx, 1.16, 1.18, 0.23, 0.23, 0.035, 12);
+  }
+  b.steam.push(b.world(0, 1.62, -0.55));
+
+  const dx = seat.x - x, dz = seat.z - z;
+  const localX = dx * Math.cos(yaw) - dz * Math.sin(yaw);
+  const localZ = dx * Math.sin(yaw) + dz * Math.cos(yaw);
+  const localY = seat.y - y;
+  b.box('charred_timber_beams', localX, localY + 0.52, localZ, 1.7, 0.14, 0.58);
+  for (const sx of [-0.64, 0.64]) for (const sz of [-0.18, 0.18]) {
+    b.box('charred_timber_beams', localX + sx, localY + 0.25, localZ + sz, 0.12, 0.5, 0.12);
+  }
+  b.box('charred_timber_beams', localX, localY + 0.23, localZ, 1.36, 0.1, 0.12);
+  b.browseAt(0, 2.65, Math.PI, 0);
+  b.at(0, 0, 0);
+}
+
 /**
  * A merchant's stall: four posts, a sloping cloth roof with a valance, a counter of goods across the front, stock
  * crated behind, and the keeper standing between the two. Open at the sides, so the keeper walks in and out.
@@ -498,5 +546,43 @@ export function compoundWall(b: WorldBuilder, x0: number, z0: number, x1: number
     b.ao([sx * (T / 2 + 0.005), h - 0.1, -L / 2], [sx * (T / 2 + 0.005), h - 0.1, L / 2], [0, -0.7, 0], 0.55);
   }
   b.solid(0, (h + 0.4) / 2, 0, T + 0.2, h + 0.4, L);
+  b.at(0, 0, 0);
+}
+
+/**
+ * The registrar's post at the gate: a writing desk with an open register, a quill in its inkpot and a lamp, his stool
+ * behind it, and a cloth awning on two posts with the town's lacquer board. The frame's +z is the desk's front, where
+ * a traveller stands; the registrar sits on the stool behind.
+ */
+export function registrarDesk(b: WorldBuilder, x: number, z: number, y: number, yaw: number): void {
+  b.at(x, z, yaw, y);
+  const W = 1.6, D = 0.78, H = 0.78;
+  // Desk: top, a front board facing the traveller, four legs and a shelf.
+  b.box('raw_timber', 0, H - 0.03, 0, W, 0.06, D);
+  b.box('charred_timber_beams', 0, H / 2, D / 2 - 0.03, W - 0.04, H - 0.1, 0.04);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) b.box('charred_timber_beams', sx * (W / 2 - 0.05), (H - 0.06) / 2, sz * (D / 2 - 0.05), 0.07, H - 0.06, 0.07);
+  b.box('raw_timber', 0, 0.18, -0.05, W - 0.12, 0.03, D - 0.2);
+  b.solid(0, H / 2, 0, W, H, D);
+  // The register, open toward the registrar: a leather cover under two pages, the right one curled up a little.
+  b.box('red_lacquer', -0.05, H + 0.012, -0.05, 0.62, 0.025, 0.44);
+  b.box('lime_plaster', -0.2, H + 0.03, -0.05, 0.29, 0.012, 0.4, { z: 0.03 });
+  b.box('lime_plaster', 0.1, H + 0.03, -0.05, 0.29, 0.012, 0.4, { z: -0.05 });
+  // A closed ledger and a stack of papers at his left; the quill in its inkpot at his right.
+  b.box('charred_timber_beams', 0.55, H + 0.05, -0.1, 0.32, 0.1, 0.24);
+  b.box('lime_plaster', -0.56, H + 0.02, 0.05, 0.26, 0.04, 0.34, { y: 0.15 });
+  b.cylinder('blackened_rusted_iron', -0.48, H + 0.045, -0.22, 0.045, 0.055, 0.09, 10);
+  b.box('lime_plaster', -0.47, H + 0.2, -0.24, 0.012, 0.26, 0.03, { x: -0.35, z: 0.2 });
+  // A small oil lamp at the desk's back corner.
+  b.cylinder('terracotta', 0.68, H + 0.04, -0.3, 0.06, 0.07, 0.06, 10);
+  b.light(0.68, H + 0.25, -0.3, 0xffb066, 1.6, 3.5, 0.15);
+  // His stool behind the desk.
+  b.cylinder('raw_timber', 0, 0.44, -0.85, 0.2, 0.2, 0.05, 12);
+  for (const a of [0.4, 2.5, 4.6]) b.box('charred_timber_beams', Math.cos(a) * 0.13, 0.21, -0.85 + Math.sin(a) * 0.13, 0.04, 0.42, 0.04);
+  // Awning: two posts behind, a cloth sloping out over the desk, and the lacquer board naming the post.
+  for (const sx of [-1, 1]) b.box('charred_timber_beams', sx * 1.0, 1.25, -1.45, 0.1, 2.5, 0.1);
+  b.box('charred_timber_beams', 0, 2.48, -1.45, 2.2, 0.1, 0.1);
+  b.box('indigo_cloth', 0, 2.3, -0.4, 2.3, 0.04, 2.2, { x: -0.18 });
+  b.box('red_lacquer', 0, 2.05, -1.42, 1.0, 0.36, 0.05);
+  b.box('gold_trim', 0, 2.05, -1.39, 0.86, 0.04, 0.02);
   b.at(0, 0, 0);
 }

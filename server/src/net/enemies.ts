@@ -42,12 +42,12 @@ interface KindTuning {
   attacks: string[];
 }
 
-const villainKind = (kind: 'brawler' | 'armed'): KindTuning => {
+const villainKind = (kind: keyof typeof villain.kinds, maxHealth: number = villain.maxHealth): KindTuning => {
   const k = villain.kinds[kind];
   return {
-    maxHealth: villain.maxHealth,
+    maxHealth,
     radius: balance.controller.radius + 0.08,
-    element: villain.element,
+    element: ('element' in k && typeof k.element === 'string') ? k.element : villain.element,
     notice: 12,
     walk: k.walkSpeed,
     run: k.runSpeed,
@@ -61,6 +61,10 @@ const villainKind = (kind: 'brawler' | 'armed'): KindTuning => {
     attacks: k.attacks,
   };
 };
+
+const deserterTuning = (balance.monsters as Record<string, unknown>)?.outlaws as {
+  deserterBands?: { baseHealth?: number };
+} | undefined;
 
 export const KINDS: Record<EnemyKind, KindTuning> = {
   hound: {
@@ -81,14 +85,16 @@ export const KINDS: Record<EnemyKind, KindTuning> = {
   },
   brawler: villainKind('brawler'),
   armed: villainKind('armed'),
-  robber: { ...villainKind('armed'), maxHealth: 100 },
+  robber: villainKind('robber', 100),
+  deserter: villainKind('deserter', deserterTuning?.deserterBands?.baseHealth ?? 140),
+  bender: villainKind('bender'),
 };
 
 /** How far an enemy follows a player from where it lives before it gives up. */
 const LEASH = 30;
 const wrap = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
 
-export type EnemyState = 'idle' | 'notice' | 'stalk' | 'chase' | 'charge' | 'strike' | 'recoil' | 'return' | 'flee' | 'dead';
+export type EnemyState = 'idle' | 'notice' | 'stalk' | 'chase' | 'charge' | 'strike' | 'recoil' | 'return' | 'flee' | 'challenge' | 'dead';
 
 /** An enemy the server moves and keeps the health of. Clients only draw it. */
 export class ServerEnemy {
@@ -106,6 +112,9 @@ export class ServerEnemy {
   /** The clip a strike plays, chosen when it starts. */
   clip = '';
   target: string | null = null;
+  lastAttacker: string | null = null;
+  storyOwner: string | null = null;
+  storyY: number | null = null;
   readonly history = new PoseHistory(1);
   private timer = 0;
   private length = 0;
@@ -132,6 +141,7 @@ export class ServerEnemy {
     if (!this.alive) return false;
     this.hp = Math.max(0, this.hp - damage);
     this.target = from;
+    this.lastAttacker = from;
     if (this.hp === 0) {
       this.state = 'dead';
       this.vx = 0;
@@ -168,6 +178,22 @@ export class ServerEnemy {
     if (this.alive) this.enter('flee');
   }
 
+  challenge(targetPlayerId: string): void {
+    this.target = targetPlayerId;
+    this.lastAttacker = null;
+    this.enter('challenge');
+  }
+
+  engage(): void {
+    if (this.state === 'challenge') {
+      this.enter('chase');
+    }
+  }
+
+  get challenging(): boolean {
+    return this.state === 'challenge';
+  }
+
   /** Moves toward (tx, tz) at `speed`, stopping at the point. */
   head(tx: number, tz: number, speed: number, dt: number): void {
     const dx = tx - this.x;
@@ -194,17 +220,22 @@ export class ServerEnemy {
     }
     const tune = this.tune;
     let quarry = this.target ? players.find(p => p.id === this.target && p.alive) ?? null : null;
+    let spotted = false;
     if (!quarry) {
       this.target = null;
-      if (this.state !== 'return' && this.state !== 'idle' && this.state !== 'recoil') this.enter('idle');
+      if (this.state !== 'return' && this.state !== 'idle' && this.state !== 'recoil' && this.state !== 'challenge') this.enter('idle');
       quarry = this.state === 'return' ? null : this.nearest(players, tune.notice);
       if (quarry) {
         this.target = quarry.id;
-        this.enter(this.kind === 'hound' ? 'notice' : 'chase', this.kind === 'hound' ? 1.3 : 0);
+        spotted = true;
       }
     }
+    // A quarry starts the fight however it came: seen now, or set on it while resting (a gang sending it in).
+    if (quarry && (spotted || this.state === 'idle')) {
+      this.enter(this.kind === 'hound' ? 'notice' : 'chase', this.kind === 'hound' ? 1.3 : 0);
+    }
     const fromHome = Math.hypot(this.x - this.home.x, this.z - this.home.z);
-    if (quarry && fromHome > LEASH) {
+    if (quarry && this.state !== 'challenge' && fromHome > LEASH) {
       this.target = null;
       quarry = null;
       this.enter('return');
@@ -215,6 +246,16 @@ export class ServerEnemy {
 
     switch (this.state) {
       case 'idle':
+        break;
+      case 'challenge':
+        if (!quarry) break;
+        if (dist > 3.5) {
+          this.head(quarry.x, quarry.z, tune.walk, dt);
+        } else {
+          this.vx = 0;
+          this.vz = 0;
+          this.facing = Math.atan2(dx, dz);
+        }
         break;
       case 'return':
         this.head(this.home.x, this.home.z, tune.walk * 1.5, dt);

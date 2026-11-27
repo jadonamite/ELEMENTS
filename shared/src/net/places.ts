@@ -166,6 +166,59 @@ export const SINDR_SENTRY_POSTS: Place[] = MARKET_SLICE.posts.filter(p => p.role
 export const sindrSentryDistance = (x: number, z: number): number =>
   Math.min(...SINDR_SENTRY_POSTS.map(p => Math.hypot(p.x - x, p.z - z)));
 
+/** Where Sindr's watch stands: the sentries plus gate watchmen and scout. */
+export const SINDR_GUARD_POSTS: Place[] = [
+  ...SINDR_SENTRY_POSTS,
+  { id: 'guard_west_gate', x: 54, z: -3 },
+  { id: 'guard_east_gate', x: 220, z: 3 },
+  { id: 'guard_garrick', x: 192, z: -25 },
+  { id: 'guard_vane', x: 190, z: -40 },
+  { id: 'traveler_ignis_scout', x: 121, z: 1.5 },
+];
+
+/** Metres from (x, z) to the nearest town watch guard post in Sindr. */
+export const sindrGuardDistance = (x: number, z: number): number =>
+  Math.min(...SINDR_GUARD_POSTS.map(p => Math.hypot(p.x - x, p.z - z)));
+
+/** Sindr's streets run between the west and east gates. */
+export const SINDR_STREET_BOUNDS = {
+  west: 48,
+  east: 205,
+};
+
+/** True when (x, z) is in Sindr's streets where street challenges can occur and brawling breaks the law. */
+export function inSindrStreets(x: number, z: number): boolean {
+  return x > SINDR_STREET_BOUNDS.west && x < SINDR_STREET_BOUNDS.east && Math.abs(z) < 40;
+}
+
+/** Standard rules and timings for street challenges. */
+export const STREET_CHALLENGE = {
+  firstWait: 40,
+  betweenWait: 90,
+  approachDistance: 16,
+  refuseDistance: 22,
+  gangArrivesSeconds: 4,
+  gangMatesCount: 2,
+  guardSightRange: 25,
+};
+
+/** Sindr Master's Sparring Yard location, triggers, and spawns. */
+export const SINDR_SPARRING_YARD = {
+  center: { x: 124, z: -36 },
+  enterRadius: 12,
+  leaveRadius: 24,
+  spawns: [
+    { id: 'yard_brawler', kind: 'brawler' as const, x: 121, z: -38, hp: 100 },
+    { id: 'yard_armed', kind: 'armed' as const, x: 127, z: -34, hp: 110 },
+  ],
+  notice: "Master's Sparring Yard: Defeat the challengers! (K: summon partner)",
+};
+
+/** True when (x, z) in Sindr coords is inside the Master's Sparring Yard. */
+export function inSindrSparringYard(x: number, z: number): boolean {
+  return Math.hypot(x - SINDR_SPARRING_YARD.center.x, z - SINDR_SPARRING_YARD.center.z) < SINDR_SPARRING_YARD.enterRadius;
+}
+
 export interface CollisionBox {
   id: string;
   x: number;

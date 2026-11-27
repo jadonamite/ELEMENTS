@@ -50,6 +50,10 @@ export interface OnlineGame {
   onStamina?: ((current: number, cap: number, windedFor: number) => void) | undefined;
   onStatus?: ((text: string) => void) | undefined;
   onNotice?: ((text: string) => void) | undefined;
+  /** A street brawl started (e.g. hero accepted street challenge): draws weapon. */
+  onBrawlStart?: (() => void) | undefined;
+  /** Server spawned a duel partner for the player. */
+  onDuelPartner?: ((enemyId: string) => void) | undefined;
   /** The server's fighting tier for this player, sent on joining. */
   onTier?: ((tier: number) => void) | undefined;
   /** The shrines this player has lit, as the server holds them. */
@@ -74,6 +78,7 @@ export interface OnlineOptions {
   forcedCarry?: number | undefined;
   night?: number | undefined;
   clock?: number | undefined;
+  streetWait?: number | undefined;
 }
 
 /** Live link between this browser and its zone on the game server. */
@@ -111,6 +116,7 @@ export class OnlineSession {
   private readonly lastSent = new Vector3();
   private houndTemplate: PuppetTemplate | null = null;
   private villainTemplate: PuppetTemplate | null = null;
+  private readonly villainTemplates = new Map<string, PuppetTemplate>();
   private pingTimer = 0;
   private readonly restoreRender: Scene['onBeforeRender'];
   private readonly hudRoot: HTMLElement;
@@ -149,10 +155,19 @@ export class OnlineSession {
       if (typeof zone === 'string') void this.jump(zone);
     });
     this.on('left', (m) => this.dropPlayer((m as { id: string }).id));
+    this.on('duel_partner', (m) => {
+      const enemyId = (m as { enemyId?: unknown }).enemyId;
+      if (typeof enemyId === 'string') {
+        this.game.onDuelPartner?.(enemyId);
+      }
+    });
     this.on('notice', (m) => {
       const text = (m as { text?: unknown }).text;
       if (typeof text === 'string') {
         this.notices.push(text);
+        if (text.includes('Brawling in the street breaks the law')) {
+          this.game.onBrawlStart?.();
+        }
         this.game.onNotice?.(text) ?? this.game.onStatus?.(text);
       }
     });
@@ -189,7 +204,7 @@ export class OnlineSession {
       if ([s.v, s.cap, s.w].every(n => typeof n === 'number' && Number.isFinite(n))) game.onStamina?.(s.v, s.cap, s.w);
     });
     this.on('correct', (m) => {
-      if (this.region && finitePoint(m)) this.place(this.fromNetwork(m));
+      if (finitePoint(m)) this.place(this.fromNetwork(m));
     });
     this.on('region_handoff', (m) => { void this.handoff(m); });
     this.on('region_refused', () => {
@@ -208,6 +223,13 @@ export class OnlineSession {
     void game.villains.then((t) => {
       const variant = t.variants[0];
       if (variant) this.villainTemplate = { model: variant.model, clips: variant.clips, scale: 1, barHeight: balance.enemy.healthBarHeight };
+      for (const v of t.variants) {
+        if (v.kinds) {
+          for (const k of v.kinds) {
+            this.villainTemplates.set(k, { model: v.model, clips: v.clips, scale: 1, barHeight: balance.enemy.healthBarHeight });
+          }
+        }
+      }
     });
     void game.loadHound().then((t) => { this.houndTemplate = { model: t.model, clips: t.clips, scale: 0.48, barHeight: 1.3 }; })
       .catch((error: unknown) => console.error('Hound model failed to load:', error));
@@ -228,6 +250,7 @@ export class OnlineSession {
         forcedCarry: opts.forcedCarry,
         night: opts.night,
         clock: opts.clock,
+        streetWait: opts.streetWait,
       },
       opts.token,
       { delay: opts.lag ?? 0 },
@@ -284,8 +307,9 @@ export class OnlineSession {
       const position = this.fromNetwork({ x: p.x, y: 0, z: p.z });
       return { ...p, x: position.x, z: position.z };
     };
-    if (type === 'loot' && Array.isArray(body.piles)) return { ...body, piles: body.piles.map(pile) };
-    if (type === 'loot_new') return { ...body, pile: pile(body.pile) };
+    // Any message carrying piles (the zone's list, a new pile, the player's own death drop) gets scene positions.
+    if (Array.isArray(body.piles)) return { ...body, piles: body.piles.map(pile) };
+    if (body.pile && typeof body.pile === 'object') return { ...body, pile: pile(body.pile) };
     return raw;
   }
 
@@ -319,6 +343,7 @@ export class OnlineSession {
       this.place(this.fromNetwork(w.position));
       this.game.onRegion?.(region);
     }
+    if (!region && finitePoint(w.position)) this.place(w.position);
     this.you = w.you;
     this.sourceAttached = true;
     this.ready = true;
@@ -479,6 +504,16 @@ export class OnlineSession {
     this.lastSent.set(NaN, NaN, NaN);
   }
 
+  /** Accepts an offered street challenge. */
+  acceptChallenge(enemyId?: string): void {
+    if (this.ready && !this.pending) this.link.send('challenge_accept', { enemyId });
+  }
+
+  /** Requests a sparring partner duel from the server. */
+  requestDuel(): void {
+    if (this.ready && !this.pending) this.link.send('duel', {});
+  }
+
   private applySnapshot(s: SnapMsg): void {
     if (this.region) this.sourceAttached = s.p.some(tuple => tuple[0] === this.you);
     const arrived = this.serverNow();
@@ -505,7 +540,7 @@ export class OnlineSession {
       seenEnemies.add(v.id);
       let e = this.enemies.get(v.id);
       if (!e) {
-        const template = v.kind === 'hound' ? this.houndTemplate : this.villainTemplate;
+        const template = v.kind === 'hound' ? this.houndTemplate : (this.villainTemplates.get(v.kind) ?? this.villainTemplate);
         if (!template) continue;
         e = new NetEnemy(v, template, this.game.scene, this.hudRoot, this.game.controller.position.y);
         this.enemies.set(v.id, e);

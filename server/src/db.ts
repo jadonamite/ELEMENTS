@@ -1,3 +1,5 @@
+import { migrateMissionEncounters } from './story/missionEncounter.js';
+import { migrateMissions } from './story/missionService.js';
 import { CLIMB, normalizeControlProgress, mergeControlProgress, type ControlProgress } from '@elements/shared';
 import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
@@ -5,6 +7,7 @@ import { reconcileItemLedger } from './economy/satchelService.js';
 import { randomBytes, randomInt } from 'node:crypto';
 import {
   roll,
+  drawNation,
   type Element,
   type RisingRole,
   createGenesisEntries,
@@ -325,6 +328,9 @@ export function migrateDatabase(database: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_director_events ON world_director_events(nation, active, expires_at);
   `);
 
+  migrateMissions(database);
+  migrateMissionEncounters(database);
+
   const ledgerCount = database
     .prepare('SELECT count(*) as count FROM ledger_entries')
     .get() as { count: number };
@@ -431,6 +437,12 @@ export function getRising(accountId: string, db: DatabaseSync = getDatabase()): 
     .get(accountId) as { account_id: string; role: string; element: string | null; created_at: number; tier: number } | undefined;
 
   if (!row) return null;
+  if (row.role === 'Hush' && !row.element) {
+    // A Hush who rose before the nation draw existed draws it once, now, and keeps it.
+    row.element = drawNation(secureRandom);
+    db.prepare('UPDATE risings SET element = ? WHERE account_id = ? AND element IS NULL').run(row.element, accountId);
+    db.prepare('UPDATE accounts SET element = ? WHERE id = ? AND element IS NULL').run(row.element, accountId);
+  }
   return {
     account_id: row.account_id,
     role: row.role as RisingRole,
@@ -499,6 +511,8 @@ export function createOrGetRising(
         .get(accountId, now, guestTicket) as { role: RisingRole; element: Element | null } | undefined
     : undefined;
   const rolled: { role: RisingRole; element?: Element | null } = claim ?? roll(rand);
+  // A guest ticket rolled before the nation draw existed: its Hush draws the nation now.
+  if (rolled.role === 'Hush' && !rolled.element) rolled.element = drawNation(rand);
 
   try {
     // A new character starts at the bottom of the climb; only a master's trial raises it.
