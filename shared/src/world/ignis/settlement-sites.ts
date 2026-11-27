@@ -344,9 +344,10 @@ export const SETTLEMENT_SITES: readonly BuildingSite[] =
 
 /**
  * The one clearance test for trees, ground cover and props near these settlements: clear of every footprint,
- * lane, field path and field by `margin` metres.
+ * the shrine's pad, every lane and field path, and (unless `fields` is false, for the crop itself) every field,
+ * by `margin` metres.
  */
-export function settlementSiteClear(x: number, z: number, margin = 0): boolean {
+export function settlementSiteClear(x: number, z: number, margin = 0, fields = true): boolean {
   for (const plan of SETTLEMENT_SITE_PLANS) {
     if (Math.abs(x - plan.x) > plan.reach + margin + 1 || Math.abs(z - plan.z) > plan.reach + margin + 1) continue;
     for (const site of plan.sites) {
@@ -357,7 +358,8 @@ export function settlementSiteClear(x: number, z: number, margin = 0): boolean {
     for (const lane of [...plan.lanes, ...plan.fieldPaths]) {
       if (laneNear(lane, x, z).distance <= lane.width / 2 + margin + 1e-9) return false;
     }
-    for (const field of plan.fields) {
+    if (Math.max(Math.abs(x - plan.shrine.x), Math.abs(z - plan.shrine.z)) <= SHRINE_PAD / 2 + margin) return false;
+    if (fields) for (const field of plan.fields) {
       const c = Math.cos(field.yaw), s = Math.sin(field.yaw), dx = x - field.x, dz = z - field.z;
       const lx = dx * c - dz * s, lz = dx * s + dz * c;
       if (Math.abs(lx) <= field.w / 2 + margin && Math.abs(lz) <= field.d / 2 + margin) return false;
