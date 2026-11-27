@@ -20,6 +20,7 @@ import { FXAAPass } from 'three/examples/jsm/postprocessing/FXAAPass.js';
 import balance from '../../../shared/balance.json';
 import type { QualityProfile } from './types.js';
 import type { GodRaysSystem } from './godrays.js';
+import { ResolutionGovernor } from './resolution.js';
 
 const look = balance.look;
 
@@ -115,12 +116,8 @@ export class PostProcessingPipeline {
   readonly outputPass: OutputPass;
   readonly sharpenPass = new SharpenPass();
 
-  private width = 1;
-  private height = 1;
-  private scale = 1;
-  private frames = 0;
-  private frameTime = 0;
-  private last = performance.now();
+  /** Picks the pixel ratio from how frames arrive; the composer sizes every pass from it. */
+  readonly resolution = new ResolutionGovernor((ratio, w, h) => this.applySize(ratio, w, h));
 
   constructor(
     readonly renderer: WebGLRenderer,
@@ -204,59 +201,20 @@ export class PostProcessingPipeline {
   }
 
   setSize(w: number, h: number): void {
-    this.width = w;
-    this.height = h;
-    this.applySize();
+    this.resolution.resize(w, h);
   }
 
-  private applySize(): void {
-    const ceiling = Math.min(window.devicePixelRatio, look.maxPixelRatio);
-    const ratio = Math.max(look.minPixelRatio, ceiling * this.scale);
-
+  private applySize(ratio: number, w: number, h: number): void {
     this.renderer.setPixelRatio(ratio);
-    this.renderer.setSize(this.width, this.height, false);
-
+    this.renderer.setSize(w, h, false);
     this.composer.setPixelRatio(ratio);
-    this.composer.setSize(this.width, this.height);
-
-    const actualW = Math.floor(this.width * ratio);
-    const actualH = Math.floor(this.height * ratio);
-
-    if (this.gtaoPass) {
-      this.gtaoPass.setSize(Math.max(1, Math.floor(actualW / 2)), Math.max(1, Math.floor(actualH / 2)));
-    }
-    if (this.smaaPass) {
-      this.smaaPass.setSize(actualW, actualH);
-    }
-    if (this.fxaaPass) {
-      this.fxaaPass.setSize(actualW, actualH);
-    }
-  }
-
-  private govern(): void {
-    const now = performance.now();
-    const delta = now - this.last;
-    this.last = now;
-    if (delta > 100) return;
-    this.frameTime += delta;
-    if (++this.frames < 60) return;
-    const average = this.frameTime / this.frames;
-    this.frames = 0;
-    this.frameTime = 0;
-
-    const ceiling = Math.min(window.devicePixelRatio, look.maxPixelRatio);
-    const ratio = this.renderer.getPixelRatio();
-    if (average > look.slowFrameMs && ratio > look.minPixelRatio) {
-      this.scale -= look.pixelRatioStep / ceiling;
-      this.applySize();
-    } else if (average < look.fastFrameMs && ratio < ceiling) {
-      this.scale = Math.min(1, this.scale + look.pixelRatioStep / ceiling);
-      this.applySize();
-    }
+    this.composer.setSize(w, h);
+    // Ambient occlusion at half the drawn size (the composer sized it at full).
+    this.gtaoPass?.setSize(Math.max(1, Math.floor((w * ratio) / 2)), Math.max(1, Math.floor((h * ratio) / 2)));
   }
 
   render(): void {
-    this.govern();
+    this.resolution.tick();
     this.composer.render();
   }
 

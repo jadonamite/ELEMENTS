@@ -18,6 +18,7 @@ import { SANITIZE_SHADER } from '../env/postprocessing.js';
 import { WorldBuilder, type Bucket } from '../world/builder.js';
 import { createEmbers, createFires, createForgeMaterial, createLavaMaterial, createWindowMaterial, LightPool, nightness, worldTime } from '../world/effects.js';
 import { SurfaceLibrary, type Surface } from '../world/materials.js';
+import { ResolutionGovernor } from '../env/resolution.js';
 
 /** One built place: its meshes, colliders, fires and lights, removable as a whole. */
 export interface Place {
@@ -37,7 +38,8 @@ export class Stage {
   private readonly lib: SurfaceLibrary;
   private readonly glows: Record<string, Material>;
   private readonly composer: EffectComposer;
-  private readonly bloom: UnrealBloomPass;
+  /** Picks the pixel ratio from how frames arrive; the composer sizes every pass from it. */
+  private readonly resolution: ResolutionGovernor;
   private readonly sun: DirectionalLight;
   private place: Place | null = null;
   private last = performance.now();
@@ -78,10 +80,13 @@ export class Stage {
     this.composer.renderTarget2.texture.type = HalfFloatType;
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.composer.addPass(new ShaderPass(SANITIZE_SHADER));
-    this.bloom = new UnrealBloomPass(new Vector2(640, 360), 0.6, 0.55, 0.82);
-    this.composer.addPass(this.bloom);
+    this.composer.addPass(new UnrealBloomPass(new Vector2(640, 360), 0.6, 0.55, 0.82));
     this.composer.addPass(new OutputPass());
     this.composer.addPass(low ? new FXAAPass() : new SMAAPass());
+    this.resolution = new ResolutionGovernor((ratio, w, h) => {
+      this.renderer.setPixelRatio(ratio); this.renderer.setSize(w, h, false);
+      this.composer.setPixelRatio(ratio); this.composer.setSize(w, h);
+    });
     this.loader = loaders(this.renderer).gltf;
   }
 
@@ -153,10 +158,7 @@ export class Stage {
   surface(s: Surface): MeshStandardMaterial { return this.lib.get(s); }
 
   setSize(w: number, h: number): void {
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1));
-    this.renderer.setSize(w, h, false);
-    this.composer.setSize(w, h);
-    this.bloom.resolution.set(w / 2, h / 2);
+    this.resolution.resize(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }
@@ -170,6 +172,7 @@ export class Stage {
     this.sun.target.position.set(f.x, 0, f.z);
     this.sun.position.set(f.x + 8, 30, f.z + 12);
     this.place?.pool.update(f, worldTime.value, this.camera);
+    this.resolution.tick();
     this.composer.render();
   }
 }

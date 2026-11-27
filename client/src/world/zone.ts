@@ -74,6 +74,7 @@ import { buildFort } from './fort.js';
 import { buildRoofTestRow } from './roof-test.js';
 import { buildTerraceTest, terraceTestAreas } from './terrace-test.js';
 import { buildStyleStreet, STYLES, type StreetStyle } from './style-streets.js';
+import { ResolutionGovernor } from '../env/resolution.js';
 
 export { SPAWN } from './sindr.js';
 
@@ -383,7 +384,12 @@ export async function createZone(canvas: HTMLCanvasElement): Promise<Zone> {
   composer.addPass(aa);
   const sharpen = new SharpenPass();
   composer.addPass(sharpen);
-  if (debug) Object.assign((win.elements as { post: object }).post, { sharpen });
+  // The pixel ratio follows how frames arrive; the composer sizes every pass (bloom, anti-aliasing, sharpening) from it.
+  const resolution = new ResolutionGovernor((ratio, w, h) => {
+    renderer.setPixelRatio(ratio); renderer.setSize(w, h, false);
+    composer.setPixelRatio(ratio); composer.setSize(w, h);
+  });
+  if (debug) Object.assign((win.elements as { post: object }).post, { sharpen, resolution });
 
   const focus = new Vector3();
   let last = performance.now();
@@ -412,12 +418,7 @@ export async function createZone(canvas: HTMLCanvasElement): Promise<Zone> {
     },
     warm: warmUp,
     sharpen: () => lib.sharpen((texture) => renderer.initTexture(texture)),
-    setSize(w, h) {
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1));
-      renderer.setSize(w, h, false);
-      composer.setSize(w, h);
-      bloom.resolution.set(w / 2, h / 2);
-    },
+    setSize(w, h) { resolution.resize(w, h); },
     render() {
       renderer.info.reset();
       const now = performance.now();
@@ -439,6 +440,7 @@ export async function createZone(canvas: HTMLCanvasElement): Promise<Zone> {
       if (shot && shot.length === 6) { camera.position.set(shot[0]!, shot[1]!, shot[2]!); camera.lookAt(shot[3]!, shot[4]!, shot[5]!); }
       camera.updateMatrixWorld(); national.update(camera, residentCells); settlements.updateCamera(camera);
       national.sky.position.copy(camera.position);
+      resolution.tick();
       composer.render();
     },
     dispose() {
