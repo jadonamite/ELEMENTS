@@ -63,11 +63,7 @@ export const FIRST_SHRINE = 'shrine_of_embers';
 /** Metres from a shrine's centre at which reaching it lights it. */
 export const SHRINE_REACH = 6;
 
-/**
- * Where a settlement's shrine stands, metres from its precinct centre: east of the lane's south end, beside the
- * repair room's approach and clear of the houses. A body wakes on the lane side, facing north up the lane.
- */
-export const SETTLEMENT_SHRINE = { x: 13, z: -60 } as const;
+/** A body wakes beside a settlement's shrine (`SettlementPrecinct.shrine`), facing north. */
 const WAKE_STEP = 5;
 
 export const SHRINES: readonly Shrine[] = [
@@ -78,8 +74,8 @@ export const SHRINES: readonly Shrine[] = [
   },
   ...SETTLEMENT_PRECINCTS.map((p): Shrine => ({
     id: `shrine_${p.id.split(':').pop()!.replaceAll('-', '_')}`, kind: 'shrine', name: `${p.name} Shrine`, precinct: p.id,
-    x: p.x + SETTLEMENT_SHRINE.x, y: p.height, z: p.z + SETTLEMENT_SHRINE.z,
-    wake: { x: p.x + SETTLEMENT_SHRINE.x - WAKE_STEP, z: p.z + SETTLEMENT_SHRINE.z, facing: 0 },
+    x: p.x + p.shrine.x, y: p.shrine.y, z: p.z + p.shrine.z,
+    wake: { x: p.x + p.shrine.x - WAKE_STEP, z: p.z + p.shrine.z, facing: 0 },
   })),
 ];
 

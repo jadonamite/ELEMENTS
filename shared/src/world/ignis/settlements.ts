@@ -33,6 +33,8 @@ export interface SettlementPrecinct {
   radius: number; shoulder: number; houses: readonly SettlementHouse[];
   anchor: { readonly x: number; readonly z: number };
   contentReach: number;
+  /** The shrine's centre, metres from the precinct centre, and the height it stands at, metres ASL. */
+  shrine: { readonly x: number; readonly z: number; readonly y: number };
   industry: 'mine' | 'forestry' | 'fishing' | 'farming' | 'port' | 'station' | 'fort';
   /**
    * Every building of an authored plan (dwellings, shops, works and landmarks), in nation-global metres.
@@ -40,6 +42,9 @@ export interface SettlementPrecinct {
    */
   sites: readonly BuildingSite[];
 }
+
+/** Where an unplanned settlement's shrine stands: east of the lane's south end, beside the repair room's approach. */
+export const SETTLEMENT_SHRINE = { x: 13, z: -60 } as const;
 
 /** Building offsets are metres from the dry precinct centre; fronts open toward the central lane. */
 function homes(count: number): SettlementHouse[] {
@@ -77,6 +82,7 @@ function precinct(name: typeof SETTLEMENTS[number]['name'], industry: Settlement
     // Cinderpit's eight plain houses are replaced by the rim rock houses, which the rock-house group owns;
     // a planned precinct's houses are its authored dwelling sites, in the plan's own frame.
     industry,
+    shrine: plan ? { x: plan.shrine.x - x, z: plan.shrine.z - z, y: plan.repair.landing } : { ...SETTLEMENT_SHRINE, y: height },
     sites: plan ? plan.sites : [],
     houses: plan ? plan.sites
       .filter(site => site.kind === 'house' || site.kind === 'shop')

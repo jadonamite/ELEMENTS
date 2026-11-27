@@ -1,5 +1,6 @@
 import type { BuildingKind, BuildingSite } from './building-sites.js';
 import { BUILDING_VARIANTS } from './building-sites.js';
+import { siteToWorld } from './rock-sites.js';
 
 /**
  * The two settlement plans of nation step 2, authored as site lists over their own street plans: Terrace
@@ -38,6 +39,10 @@ export interface SettlementPlan {
   fieldPaths: readonly SettlementLane[];
   fields: readonly SettlementField[];
   sites: readonly BuildingSite[];
+  /** The repair room, one of `sites`; the settlement's shrine stands beside its front. */
+  repair: BuildingSite;
+  /** The shrine's centre, nation-global metres. */
+  shrine: { x: number; z: number };
   /** Metres from the precinct centre the plan reaches, footprints included. */
   reach: number;
 }
@@ -263,6 +268,22 @@ const PINEWATCH_SITES: readonly BuildingSite[] = [
   }),
 ];
 
+const REPAIR_VARIANT = BUILDING_VARIANTS.findIndex(v => v.name === 'repair room');
+
+function repairRoom(settlement: string, lane: SettlementLane, station: number, side: 1 | -1): BuildingSite {
+  return siteOnLane({ settlement, lane, station, side, setback: LANE_WALK + 2, variant: REPAIR_VARIANT, kind: 'works',
+    id: `ignis:building:${settlement.split(':').pop()}:repair` });
+}
+
+/** A settlement's shrine stands five metres off the repair room's side, level with its front. */
+function shrineBeside(repair: BuildingSite, side: 1 | -1): { x: number; z: number } {
+  const p = siteToWorld(repair, side * (repair.w / 2 + 5), repair.d / 2 - 2);
+  return { x: p.x, z: p.z };
+}
+
+const TERRACE_REPAIR = repairRoom(TERRACE_SETTLEMENT, TERRACE_UPPER, 65, -1);
+const PINEWATCH_REPAIR = repairRoom(PINEWATCH_SETTLEMENT, PINEWATCH_STREET, 55, -1);
+
 /** Metres from `centre` that a plan's built shapes reach, half diagonals and field corners included. */
 function planReach(centre: { x: number; z: number }, lanes: readonly SettlementLane[], paths: readonly SettlementLane[],
   fields: readonly SettlementField[], sites: readonly BuildingSite[]): number {
@@ -281,17 +302,19 @@ export const TERRACE_VILLAGE: SettlementPlan = {
   x: 9200, z: 10800, floor: 240, industry: 'farming',
   lanes: [TERRACE_STREET, TERRACE_UPPER, TERRACE_LOWER],
   fieldPaths: [TERRACE_PATH_WEST, TERRACE_PATH_NORTH, TERRACE_PATH_SOUTH, TERRACE_PATH_EAST],
-  fields: TERRACE_FIELDS, sites: TERRACE_SITES,
+  fields: TERRACE_FIELDS, sites: [...TERRACE_SITES, TERRACE_REPAIR],
+  repair: TERRACE_REPAIR, shrine: shrineBeside(TERRACE_REPAIR, 1),
   reach: planReach({ x: 9200, z: 10800 }, [TERRACE_STREET, TERRACE_UPPER, TERRACE_LOWER],
-    [TERRACE_PATH_WEST, TERRACE_PATH_NORTH, TERRACE_PATH_SOUTH, TERRACE_PATH_EAST], TERRACE_FIELDS, TERRACE_SITES),
+    [TERRACE_PATH_WEST, TERRACE_PATH_NORTH, TERRACE_PATH_SOUTH, TERRACE_PATH_EAST], TERRACE_FIELDS, [...TERRACE_SITES, TERRACE_REPAIR]),
 };
 
 export const PINEWATCH: SettlementPlan = {
   id: 'ignis:settlement:pinewatch', name: 'Pinewatch',
   x: 4500, z: 5500, floor: 634, industry: 'forestry',
   lanes: [PINEWATCH_STREET, PINEWATCH_SAW, PINEWATCH_WEST, PINEWATCH_SPUR],
-  fieldPaths: [], fields: [], sites: PINEWATCH_SITES,
-  reach: planReach({ x: 4500, z: 5500 }, [PINEWATCH_STREET, PINEWATCH_SAW, PINEWATCH_WEST, PINEWATCH_SPUR], [], [], PINEWATCH_SITES),
+  fieldPaths: [], fields: [], sites: [...PINEWATCH_SITES, PINEWATCH_REPAIR],
+  repair: PINEWATCH_REPAIR, shrine: shrineBeside(PINEWATCH_REPAIR, 1),
+  reach: planReach({ x: 4500, z: 5500 }, [PINEWATCH_STREET, PINEWATCH_SAW, PINEWATCH_WEST, PINEWATCH_SPUR], [], [], [...PINEWATCH_SITES, PINEWATCH_REPAIR]),
 };
 
 export const SETTLEMENT_SITE_PLANS: readonly SettlementPlan[] = [TERRACE_VILLAGE, PINEWATCH];

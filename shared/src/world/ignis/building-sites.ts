@@ -63,6 +63,7 @@ export const BUILDING_VARIANTS: readonly BuildingVariant[] = [
   { name: 'sawmill', w: 18.0, d: 12.0, floors: 1, kind: 'works', access: 'ramp', rank: 'common' },
   { name: 'timber yard', w: 20.0, d: 14.0, floors: 1, kind: 'works', access: 'ramp', rank: 'common' },
   { name: 'hall', w: 14.0, d: 11.0, floors: 2, kind: 'landmark', access: 'steps', rank: 'merchant', balcony: true },
+  { name: 'repair room', w: 14.0, d: 11.0, floors: 1, kind: 'works', access: 'steps', rank: 'common' },
 ];
 
 export const BUILDING_RULES: {

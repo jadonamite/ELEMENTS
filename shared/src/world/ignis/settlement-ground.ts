@@ -19,6 +19,8 @@ const LANE_BLEND = 4;
 /** Flat ground this far past a footprint. */
 const PAD_APRON = 2;
 const PAD_BLEND = 5;
+/** The shrine's square pad, wide enough for its 3 m stone ring. */
+const SHRINE_PAD = 6;
 const FIELD_BLEND = 6;
 /** Metres of run per metre of height at a join: at most 0.19 of a metre per metre after smoothstep, which is
  * flatter than the terrace rule the land itself is cut by (3 m over a quarter of a step), and leaves room for
@@ -64,7 +66,9 @@ export function settlementSiteGround(x: number, z: number, height: number): numb
     // the order the sites are authored in and two pads meeting between two houses cannot step against each
     // other. Each pad still holds its own landing exactly where it is the only one in reach.
     let sum = 0, weight = 0, nearest = Infinity;
-    for (const site of plan.sites) {
+    // The shrine's ring stands on its own pad at the repair room's landing.
+    const pads = [...plan.sites, { ...plan.repair, x: plan.shrine.x, z: plan.shrine.z, w: SHRINE_PAD, d: SHRINE_PAD }];
+    for (const site of pads) {
       const distance = Math.max(0, rectDistance(x, z, site.w, site.d, site.yaw, site.x, site.z) - PAD_APRON);
       const w = 1 / (distance * distance + 0.25);
       sum += w * site.landing;
