@@ -2,9 +2,7 @@ import type RAPIER from '@dimforge/rapier3d-compat';
 import { type Scene, Vector3 } from 'three';
 import type { ContextOffer } from '../ui/context-action.js';
 import {
-  claimStartingPurse,
   economyAvailable,
-  EconomyError,
   fetchBalance,
   fetchSatchel,
   fetchOpenBounties,
@@ -103,6 +101,8 @@ export class TownEconomy {
   private door: MoneyDoor = httpDoor;
   /** True once the server has told us the purse at least once. */
   private known = false;
+  /** The pile an outlaw took from the hero, while he holds it. */
+  private heldDrop: string | null = null;
 
   constructor(
     scene: Scene,
@@ -117,30 +117,11 @@ export class TownEconomy {
     this.loot = new WorldLoot(scene, world, zone, {
       picked: (text) => events.notice(text),
       satchelChanged: () => void this.refresh(),
+      // A refusal reaches WorldLoot, which shows the server's reason and keeps the pile: nothing is taken that the server kept.
       claim: async (pileId, x, z) => {
-        try {
-          const res = await this.door.claim(pileId, x, z);
-          this.events.lootClaimed?.(pileId);
-          return res;
-        } catch (err) {
-          if (err instanceof EconomyError && (err.status === 403 || /reserved for fight victor/.test(err.message))) {
-            throw err;
-          }
-          const pile = this.loot?.getPile(pileId);
-          if (pile) {
-            this.coin += pile.contents.chroma;
-            for (const [k, v] of Object.entries(pile.contents.shards ?? {})) {
-              this.items[`shard_${k.toLowerCase()}`] = (this.items[`shard_${k.toLowerCase()}`] ?? 0) + v;
-            }
-            for (const [k, v] of Object.entries(pile.contents.materials ?? {})) {
-              this.items[k] = (this.items[k] ?? 0) + v;
-            }
-            this.known = true;
-            this.events.lootClaimed?.(pileId);
-            return pile.contents;
-          }
-          throw err;
-        }
+        const res = await this.door.claim(pileId, x, z);
+        this.events.lootClaimed?.(pileId);
+        return res;
       },
     });
     this.shop = new ShopWindow({
@@ -280,9 +261,10 @@ export class TownEconomy {
     this.tradeWindow?.open(partnerId, partnerName);
   }
 
-  update(dt: number, hero: Vector3): void {
+  /** `standing` is false while the hero lies fallen: a body picks nothing up, not even its own drop beneath it. */
+  update(dt: number, hero: Vector3, standing: boolean): void {
     if (!this.enabled) return;
-    this.loot?.update(dt, hero);
+    this.loot?.update(dt, hero, standing);
 
     const places = placesFor(this.zone);
     const stall = places.stalls.find((s) => Math.hypot(hero.x - s.x, hero.z - s.z) < PLACE_REACH);
@@ -405,7 +387,10 @@ export class TownEconomy {
       const pile = (m as { pile: LootPile }).pile;
       this.loot?.add(pile);
       this.events.lootDropped?.(pile.x, pile.z);
+      // The outlaw holding our drop was killed in the room: the same pile now lies where he fell.
+      if (pile.id === this.heldDrop && onGround(pile)) this.ownRelease(pile);
     });
+    room.on('death_drop', (m) => this.ownDeath((m as { pile: LootPile }).pile));
     room.on('loot_gone', (m) => this.loot?.remove((m as { id: string }).id));
     room.on('outfit', (m) => {
       const body = m as { item?: string | null; outfit?: string; armour?: number; error?: string };
@@ -443,7 +428,7 @@ export class TownEconomy {
         for (const p of res.releasedPiles ?? []) {
           this.loot?.add(p);
           this.events.lootDropped?.(p.x, p.z);
-          this.events.dropReleased?.(p);
+          this.ownRelease(p);
         }
       })
       .catch(() => {
@@ -455,18 +440,28 @@ export class TownEconomy {
     if (!this.enabled || this.door.online) return;
     reportDeath(at.x, at.z, this.zone, killer)
       .then((pile) => {
-        if (!pile) return this.refresh();
-        if (onGround(pile)) this.loot?.add(pile);
-        const lost = pile.contents.chroma + Object.values(pile.contents.shards).reduce((a, b) => a + b, 0);
-        if (lost > 0) {
-          this.events.deathDropped?.(pile);
-          this.events.notice(isOutlawHolder(pile.ownerId)
-            ? 'Your killer took what you carried: hunt him down'
-            : 'What you carried lies where you fell');
-        }
+        if (pile) this.ownDeath(pile);
         return this.refresh();
       })
       .catch(() => undefined);
+  }
+
+  /** The hero's death drop, from the death API offline or the room online: on the ground, or in an outlaw's hands. */
+  private ownDeath(pile: LootPile): void {
+    if (onGround(pile)) this.loot?.add(pile);
+    else this.heldDrop = pile.id;
+    const lost = pile.contents.chroma + Object.values(pile.contents.shards).reduce((a, b) => a + b, 0);
+    if (lost <= 0) return;
+    this.events.deathDropped?.(pile);
+    this.events.notice(isOutlawHolder(pile.ownerId)
+      ? 'Your killer took what you carried: hunt him down'
+      : 'What you carried lies where you fell');
+  }
+
+  /** The outlaw holding the hero's drop fell: it lies where he died. */
+  private ownRelease(pile: LootPile): void {
+    if (this.heldDrop === pile.id) this.heldDrop = null;
+    this.events.dropReleased?.(pile);
   }
 
   /** A guard saw the player brawl. The server records the flag; we show what it says. */
@@ -513,11 +508,6 @@ export class TownEconomy {
       return;
     }
     try {
-      await claimStartingPurse();
-    } catch {
-      // Already granted, or the server is down; refresh shows what we have.
-    }
-    try {
       const initialWorn = await fetchWornArmour();
       this.worn = initialWorn;
       if (this.worn.outfit !== 'rags') this.events.wornChanged?.(this.worn);
@@ -527,7 +517,7 @@ export class TownEconomy {
     await this.refresh();
   }
 
-  private async refresh(): Promise<void> {
+  async refresh(): Promise<void> {
     if (isGuestSession()) return;
     if (this.door instanceof RoomDoor) {
       // The room pushes the purse after every change; standing still comes from HTTP.

@@ -1,3 +1,5 @@
+import { roomPosition } from '../story/missionEncounter.js';
+import { missionGateCheckpoint, missionSnapshot } from '../story/missionService.js';
 import { Room, type Client } from '@colyseus/core';
 import { randomUUID } from 'node:crypto';
 import { cycleMinutes, ELEMENTS, type Element } from '@elements/shared';
@@ -7,7 +9,10 @@ import { takeOffArmour, wearArmour, wornLook } from '../economy/armourService.js
 import { balance } from '../net/balance.js';
 import { SNAPSHOT_RATE } from '../net/constants.js';
 import { isGuest } from '../net/money.js';
-import { ServerRobberGang } from '../net/outlaws.js';
+import { ServerDeserterBand, ServerRobberGang } from '../net/outlaws.js';
+import { ServerRoadEncounters } from '../net/road-encounters.js';
+import { ServerSparringYard } from '../net/sparring-yard.js';
+import { ServerStreetChallenges } from '../net/street-challenges.js';
 import { closeZone, enterRoom, leaveRoom, openZone } from '../net/presence.js';
 import { OPEN_TIER, ServerPlayer, ZoneWorld, type Identity, type WorldEvent } from '../net/world.js';
 import { ZoneEconomy, type EconEvent } from '../net/zone-economy.js';
@@ -60,7 +65,7 @@ export async function identify(options: Record<string, unknown> | undefined, tok
     if (!rising) throw new Error('This account has not risen yet');
     // The character's armour comes from the account's stored look, not from a message.
     return {
-      accountId: userId, role: rising.role, element: (rising.element ?? 'IGNIS') as Element, tier: rising.tier ?? OPEN_TIER, forcedCarry,
+      accountId: userId, role: rising.role, element: (rising.element ?? 'IGNIS') as Element, tier: missionSnapshot(userId).tier, forcedCarry,
       worn: wornLook(userId).item,
     };
   }
@@ -80,6 +85,10 @@ export class ZoneRoom extends Room {
   world!: ZoneWorld;
   economy!: ZoneEconomy;
   outlaws?: ServerRobberGang;
+  deserters?: ServerDeserterBand;
+  streetChallenges?: ServerStreetChallenges;
+  sparringYard?: ServerSparringYard;
+  roadEncounters?: ServerRoadEncounters;
   clockMinute = 4;
   clockSpeed = 1;
   private started = 0;
@@ -92,13 +101,21 @@ export class ZoneRoom extends Room {
     return this.world && nationalRegion(this.world.zone) ? performance.now() / 1000 : (performance.now() - this.started) / 1000;
   }
 
-  override onCreate(options: { zone?: string; minute?: number; clock?: number; night?: number; speed?: number }): void {
+  override onCreate(options: { zone?: string; minute?: number; clock?: number; night?: number; speed?: number; streetWait?: number }): void {
     this.started = performance.now();
     const zone = typeof options?.zone === 'string' ? options.zone : 'arena';
     this.world = new ZoneWorld(zone);
     this.economy = new ZoneEconomy(this.world);
-    if (zone === 'sindr') {
+    if (zone === 'sindr' || zone === SPAWN_REGION) {
       this.outlaws = new ServerRobberGang();
+      this.deserters = new ServerDeserterBand();
+      this.streetChallenges = new ServerStreetChallenges(
+        typeof options?.streetWait === 'number' ? { firstWait: options.streetWait } : {},
+      );
+      this.sparringYard = new ServerSparringYard();
+    }
+    if (nationalRegion(zone)) {
+      this.roadEncounters = new ServerRoadEncounters();
     }
     const dayNight = balance.world.dayNight;
     this.clockSpeed = typeof options?.speed === 'number' ? options.speed : 1;
@@ -114,7 +131,9 @@ export class ZoneRoom extends Room {
       this.clockMinute = dayNight.startMinute;
     }
     openZone(zone);
-    void this.setMetadata({ zone });
+    if ((this as unknown as { _listing?: unknown })._listing) {
+      void this.setMetadata({ zone });
+    }
 
     let sinceSnap = 0;
     let sincePiles = 0;
@@ -126,8 +145,33 @@ export class ZoneRoom extends Room {
       this.clockMinute = (this.clockMinute + (dt / 60) * this.clockSpeed) % cycleMinutes(dayNight);
       this.deliver(this.world.step(dt, this.now()));
       this.pay(this.economy.drain());
+      this.economy.missionEncounter.reap();
       if (this.outlaws) {
         const notices = this.outlaws.update(dt, this.now(), this.world, this.economy, this.clockMinute);
+        for (const text of notices) {
+          this.broadcast('notice', { text });
+        }
+      }
+      if (this.deserters) {
+        const notices = this.deserters.update(dt, this.now(), this.world, this.economy, this.clockMinute);
+        for (const text of notices) {
+          this.broadcast('notice', { text });
+        }
+      }
+      if (this.streetChallenges) {
+        const notices = this.streetChallenges.update(dt, this.now(), this.world, this.economy);
+        for (const text of notices) {
+          this.broadcast('notice', { text });
+        }
+      }
+      if (this.sparringYard) {
+        const notices = this.sparringYard.update(dt, this.now(), this.world);
+        for (const text of notices) {
+          this.broadcast('notice', { text });
+        }
+      }
+      if (this.roadEncounters) {
+        const notices = this.roadEncounters.update(dt, this.now(), this.world, this.clockMinute);
         for (const text of notices) {
           this.broadcast('notice', { text });
         }
@@ -286,6 +330,7 @@ export class ZoneRoom extends Room {
     this.onMessage('trade_accept', (client: Client) => this.pay(this.economy.accept(client.sessionId)));
     this.onMessage('trade_cancel', (client: Client) => this.pay(this.economy.cancelTrade(client.sessionId)));
     // The browser is listening: the zone's piles and its purse, as at join.
+    this.onMessage('mission', (client: Client, message: unknown) => this.pay(this.economy.story(client.sessionId, message)));
     this.onMessage('econ_sync', (client: Client) => this.pay(this.economy.join(client.sessionId)));
 
     this.onMessage('ping', (client: Client, message: unknown) => {
@@ -293,9 +338,28 @@ export class ZoneRoom extends Room {
       if (typeof c === 'number' && Number.isFinite(c)) client.send('pong', { c, t: this.now() });
     });
 
+    this.onMessage('challenge_accept', (client: Client) => {
+      if (this.streetChallenges) {
+        const notices = this.streetChallenges.accept(client.sessionId);
+        for (const text of notices) {
+          this.broadcast('notice', { text });
+        }
+      }
+    });
+
+    this.onMessage('duel', (client: Client) => {
+      const player = this.world.players.get(client.sessionId);
+      if (!player || !this.sparringYard) return;
+      const res = this.sparringYard.spawnDuel(player, this.world);
+      if (res) {
+        client.send('duel_partner', { enemyId: res.enemy.id });
+        this.broadcast('notice', { text: res.notice });
+      }
+    });
+
     // Outside production a test may place its player anywhere once.
     this.onMessage('warp', (client: Client) => {
-      if (guestsAllowed()) this.world.players.get(client.sessionId)?.allowWarp(1);
+      if (guestsAllowed()) this.world.players.get(client.sessionId)?.allowTestWarp(1);
     });
 
     this.onMessage('chat', (client: Client, message: { text?: unknown }) => {
@@ -352,6 +416,16 @@ export class ZoneRoom extends Room {
       } else {
         player = this.world.join(client.sessionId, who, this.now());
       }
+      const gate = !isGuest(who.accountId) ? missionGateCheckpoint(who.accountId) : null;
+      if (gate && (region || this.world.zone === 'sindr')) {
+        const checkpoint = roomPosition(this.world.zone, gate);
+        if (region) player.enterRegion(region, checkpoint, this.now());
+        else {
+          player.x = checkpoint.x; player.y = checkpoint.y; player.z = checkpoint.z;
+          player.history.clear(); player.history.push(this.now(), player.x, player.z, player.facing);
+          player.allowWarp(0);
+        }
+      }
       position = { x: player.x, y: player.y, z: player.z };
       if (region) {
         nationalAccounts.set(who.accountId, player);
@@ -360,7 +434,8 @@ export class ZoneRoom extends Room {
       }
       if (!isGuest(who.accountId)) enterRoom(who.accountId);
     }
-    client.send('welcome', { you: client.sessionId, t: this.now(), zone: this.world.zone, element: player.element, role: player.role, tier: player.tier, outfit: player.outfit, ...(region ? { origin: region.origin, overlap: REGION_OVERLAP, position } : {}) });
+    if (!isGuest(player.accountId)) player.arrivalRegistered = missionSnapshot(player.accountId).state.flags.mission_1_complete;
+    client.send('welcome', { you: client.sessionId, t: this.now(), zone: this.world.zone, element: player.element, role: player.role, tier: player.tier, outfit: player.outfit, position, ...(region ? { origin: region.origin, overlap: REGION_OVERLAP } : {}) });
     if (region) client.send('shrines', { lit: [...player.lit] });
     client.send('clock', { minute: this.clockMinute, speed: this.clockSpeed });
     if (!this.incoming.has(client.sessionId)) {
@@ -420,6 +495,10 @@ export class ZoneRoom extends Room {
       if (nationalAccounts.get(p.accountId) === p) nationalAccounts.delete(p.accountId);
     }
     this.outlaws?.despawn(this.world);
+    this.deserters?.despawn(this.world);
+    this.streetChallenges?.despawn(this.world);
+    this.sparringYard?.despawn(this.world);
+    this.roadEncounters?.despawn(this.world);
     this.economy.dispose();
     closeZone(this.world.zone);
   }

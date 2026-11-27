@@ -1,7 +1,7 @@
 import { SINDR_SPAWN } from '@elements/shared';
 import { nationalRegion } from './coordinates.js';
 
-export type EnemyKind = 'hound' | 'brawler' | 'armed' | 'robber';
+export type EnemyKind = 'hound' | 'brawler' | 'armed' | 'robber' | 'deserter' | 'bender';
 
 export interface EnemySpawn {
   id: string;
@@ -37,6 +37,9 @@ export const ZONES: Record<string, ZoneLayout> = {
 export function layoutFor(zone: string): ZoneLayout {
   const local = Object.hasOwn(ZONES, zone) ? ZONES[zone] : undefined;
   if (local) return local;
-  if (nationalRegion(zone)) return { respawn: { x: 0, z: 0 }, enemies: [] };
+  const region = nationalRegion(zone);
+  if (region) {
+    return { respawn: { x: 0, z: 0 }, enemies: [] };
+  }
   throw new Error('Unknown zone');
 }

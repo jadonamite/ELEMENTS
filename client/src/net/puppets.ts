@@ -86,7 +86,7 @@ const HOUND_CLIPS: Record<string, string> = {
   idle: 'idle', notice: 'notice', stalk: 'walk', charge: 'run', recoil: 'hit', return: 'walk', dead: 'death', chase: 'run',
 };
 const VILLAIN_CLIPS: Record<string, string> = {
-  idle: 'idle', chase: 'run', recoil: 'idle', return: 'walk', flee: 'run', dead: 'death',
+  idle: 'idle', chase: 'run', recoil: 'idle', return: 'walk', flee: 'run', dead: 'death', challenge: 'challenge_idle',
 };
 
 /** An enemy the server moves. The browser only draws it and tells the server when a swing touched it. */
@@ -169,7 +169,9 @@ export class NetEnemy {
     const [base, strikeClip] = state.split(':') as [string, string | undefined];
     const kindClips = this.view.kind === 'hound' ? HOUND_CLIPS : VILLAIN_CLIPS;
     let clip = strikeClip ?? kindClips[base] ?? 'idle';
-    if (this.view.kind !== 'hound' && base === 'chase' && this.track.speed < 2.5) clip = 'walk';
+    if (this.view.kind !== 'hound' && (base === 'chase' || base === 'challenge') && this.track.speed < 2.5) {
+      clip = this.track.speed < 0.2 ? (this.anim.hasClip('challenge_idle') ? 'challenge_idle' : 'idle') : 'walk';
+    }
     if (!this.anim.hasClip(clip)) clip = 'idle';
     if (clip !== this.clip) {
       if (base === 'strike' || base === 'dead' || base === 'recoil') this.anim.playOnce(clip, 0.12);

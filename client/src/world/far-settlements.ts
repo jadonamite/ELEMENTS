@@ -3,7 +3,7 @@ import type { Bucket } from './builder.js';
 import { createSmoke, nightness } from './effects.js';
 import { LOOKS, resolveSurface, surfaceColor, type Surface } from './materials.js';
 import { terrainAir } from './national-view.js';
-import type { SettlementPlan } from './settlements.js';
+import type { SettlementFarPlan } from './settlements.js';
 
 const GLOW_LIGHTS = new Set<Bucket>(['window', 'forge']);
 const NOT_MASS = new Set<Bucket>(['window', 'forge', 'lava', 'ao', 'wet', 'water', 'fresh_water', 'paper']);
@@ -23,7 +23,7 @@ export interface FarSettlements {
  * quays) as boxes in their surface's average colour, its windows and fires as lights at night, its chimneys smoking.
  * A settlement's far version hides while its near build is loaded, so the two never draw together.
  */
-export function farSettlements(plans: readonly SettlementPlan[], fog: FogExp2, low: boolean, debug = false): FarSettlements {
+export function farSettlements(plans: readonly SettlementFarPlan[], fog: FogExp2, low: boolean, debug = false): FarSettlements {
   const group = new Group(); group.name = 'far-settlements';
   const masses: Array<{ id: string; matrix: Matrix4; color: Color }> = [];
   const lights: Array<{ id: string; p: Vector3 }> = [];

@@ -92,15 +92,34 @@ export function landCell(ix: number, iz: number, size: number = IGNIS.cellSize):
   const x = (ix + 0.5) * size, z = (iz + 0.5) * size, coast = coastAt(x, z), reach = size * Math.SQRT1_2;
   return coast.land >= -reach || (coast.land > -BEYOND && (!coast.ocean || coast.reach < reach));
 }
+/**
+ * Distance to the river and the height of the water it carries there. The water is averaged over the segments
+ * by proximity rather than taken from whichever segment happens to be nearest: where two lengths of the river
+ * are equally close, a nearest-only answer steps between two water heights and leaves a cliff across the
+ * valley floor (one ran through Terrace village). Averaged, the same spot reads a blend of the two.
+ */
 export function riverAt(x: number, z: number): { distance: number; water: number } {
-  let d2 = Infinity, water = 0;
+  let nearest = Infinity;
   for (let i = 1; i < RIVER.length; i++) {
     const a = RIVER[i - 1]!, b = RIVER[i]!, t = segment(x, z, a[0], a[1], b[0], b[1]);
     const d = (x - a[0] - (b[0] - a[0]) * t) ** 2 + (z - a[1] - (b[1] - a[1]) * t) ** 2;
-    if (d < d2) { d2 = d; water = mix(a[2], b[2], t); }
+    if (d < nearest) nearest = d;
   }
-  return { distance: Math.sqrt(d2), water };
+  const distance = Math.sqrt(nearest);
+  let sum = 0, weight = 0;
+  for (let i = 1; i < RIVER.length; i++) {
+    const a = RIVER[i - 1]!, b = RIVER[i]!, t = segment(x, z, a[0], a[1], b[0], b[1]);
+    const d = Math.sqrt((x - a[0] - (b[0] - a[0]) * t) ** 2 + (z - a[1] - (b[1] - a[1]) * t) ** 2) - distance;
+    // Only lengths of river nearly as close as the nearest share their water, so the channel's own height is
+    // still read exactly on the centreline.
+    const w = Math.exp(-(d * d) / RIVER_TIE);
+    sum += w * mix(a[2], b[2], t);
+    weight += w;
+  }
+  return { distance, water: sum / weight };
 }
+/** Squared metres over which two lengths of river blend their water heights (a 20 m zone at a tie). */
+const RIVER_TIE = 100;
 /** The larger of two heights, with the crease between them rounded over `k` metres. */
 const smoothMax = (a: number, b: number, k: number): number => Math.max(a, b) + k / 4 * Math.max(0, 1 - Math.abs(a - b) / k) ** 2;
 export const CRATER = { x: 12120, z: 4000, radius: 110, floor: 1688 } as const;
@@ -132,10 +151,14 @@ export function terraceAt(x: number, z: number): number {
   const wx = x + (landNoise(x, z, 700) - 0.5) * 440, wz = z + (landNoise(x + 913, z - 377, 700) - 0.5) * 440;
   return 1 - smooth(800, 1100, Math.hypot(wx - 9100, wz - 10900));
 }
-/** A slope cut into level fields: flat for three quarters of each step, then a bank up to the next. */
+/**
+ * A slope cut into level fields: flat for half of each step, then a bank up to the next. The bank used to take
+the last quarter of a step, which on a ten percent slope is 3 m in 7.5 m and a step of 0.62 m between samples a
+metre apart; over half a step it is 0.3 m, which is under the half-metre rule everywhere the fields are cut.
+ */
 export const terraced = (h: number): number => {
   const steps = h / TERRACE_STEP, whole = Math.floor(steps);
-  return (whole + smooth(0.75, 1, steps - whole)) * TERRACE_STEP;
+  return (whole + smooth(0.5, 1, steps - whole)) * TERRACE_STEP;
 };
 /** How far the river valley reaches either side of the water. */
 const DRAIN_REACH = 1000;
@@ -192,8 +215,10 @@ export function shapedLand(x: number, z: number): BaseGround & { dry: number } {
   if (lakeR < 2.2) h = mix(818.5, h, smooth(1, 2.2, lakeR));
   const river = riverAt(x, z);
   if (lakeR > 1 && river.distance < 90) {
-    const bed = river.distance < 9 ? river.water - 1.5 : river.water + 0.5;
-    h = mix(bed, h, smooth(9, 90, river.distance));
+    // The bed lies 1.5 m under the water and the bank 0.5 m over it; the two joined at 9 m in a single step,
+    // which stood a 2 m wall along both banks of the river. The bank now rises over the next nine metres.
+    const bed = river.water - 1.5 + 2 * smooth(9, 18, river.distance);
+    h = mix(bed, h, smooth(18, 90, river.distance));
   }
   return { height: h, inland: true, river: river.distance, dry: smooth(1, 1.05, lakeR) * smooth(9, 30, river.distance) };
 }

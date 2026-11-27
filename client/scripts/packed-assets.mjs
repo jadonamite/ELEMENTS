@@ -10,7 +10,7 @@ export const CHARACTER_TEXTURE_SIZE = 1024;
 export const NORMAL_TEXTURE_SIZE = 512;
 
 /** The close-up set (the player's hero, the masters, the creator preview): colour and packed maps, then normals. */
-export const CLOSE_UP_TEXTURE_SIZE = 2048;
+export const CLOSE_UP_TEXTURE_SIZE = 4096;
 export const CLOSE_UP_NORMAL_SIZE = 1024;
 
 const glb = (kind) => ({ source: /\.glb$/, out: (name) => name, kind, glb: true });
@@ -34,7 +34,7 @@ export const PACKED_FOLDERS = [
   { dir: 'characters/people/far', ...glb('far') },
   { dir: 'characters/outfits', ...glb('body') },
   { dir: 'characters/creator/hd', from: 'characters/creator', ...glb('closeup') },
-  { dir: 'characters/people/hd', from: 'characters/people', ...glb('closeup'), source: /^hush_.*\.glb$/ },
+  { dir: 'characters/people/hd', from: 'characters/people', ...glb('closeup'), source: /^(hush|master)_.*\.glb$/ },
   { dir: 'characters/outfits/hd', from: 'characters/outfits', ...glb('closeup') },
   { dir: 'weapons', ...glb('weapon') },
   { dir: 'characters/creator', source: /^peasant_worn\.webp$/, out: ktx2, kind: 'image' },

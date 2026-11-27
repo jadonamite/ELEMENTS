@@ -8,6 +8,7 @@ import { mineAt, SETTLEMENTS, waterHeight } from '../../../shared/src/world/igni
 import { LAND_COUNT, landAt, landDraw, type LandType } from '../../../shared/src/world/ignis/land.js';
 import { nationalRoadAt } from '../../../shared/src/world/ignis/routes.js';
 import { SETTLEMENT_PRECINCTS } from '../../../shared/src/world/ignis/settlements.js';
+import { settlementSiteClear } from '../../../shared/src/world/ignis/settlement-sites.js';
 import { seeded } from './builder.js';
 import { worldTime } from './effects.js';
 import { rockHouseClear } from './rock-houses.js';
@@ -138,7 +139,10 @@ export function createGroundCover(options: { ground(x: number, z: number): numbe
     if (nationalRoadAt(x, z) !== null || mineAt(x, z).distance < 6) return;
     const town = SETTLEMENTS[0];
     if (Math.hypot(x - town.x, z - town.z) < town.radius + 30) return;
-    if (SETTLEMENT_PRECINCTS.some(p => Math.hypot(x - p.x, z - p.z) < p.radius - 8)) return;
+    // A planned settlement keeps its lanes, footprints and shrine bare and lets the crop grow in its fields;
+    // an unplanned one keeps its whole yard bare.
+    if (SETTLEMENT_PRECINCTS.some(p => p.sites.length === 0 && Math.hypot(x - p.x, z - p.z) < p.radius - 8)) return;
+    if (!settlementSiteClear(x, z, 1, false)) return;
     if (!rockHouseClear(x, z, 1)) return;
     const water = waterHeight(x, z);
     if (water !== null && water > y + origin.y + (cover.sheet === 2 ? 0.5 : 0.05)) return;

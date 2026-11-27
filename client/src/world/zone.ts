@@ -42,7 +42,7 @@ import { FXAAPass } from 'three/examples/jsm/postprocessing/FXAAPass.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { loaders } from '../assets/loaders.js';
 import balance from '../../../shared/balance.json';
-import { SANITIZE_SHADER } from '../env/postprocessing.js';
+import { SANITIZE_SHADER, SHADOW_RADIUS, SharpenPass } from '../env/postprocessing.js';
 import type { PhysicsWorld } from '../physics.js';
 import { cellLods, createAoMaterial, WorldBuilder, type Browse, type Bucket, type Part, type Post } from './builder.js';
 import { skyUniforms, WorldClock } from './clock.js';
@@ -58,7 +58,7 @@ import { NationalWaterworksStream } from './national-waterworks.js';
 import { nationalRoadChunks, nationalRoadMesh } from './national-roads.js';
 import { mineRoadMesh, nationalView, terrainAir } from './national-view.js';
 import { farSettlements } from './far-settlements.js';
-import { createLandMap } from './land-map.js';
+import { createLandMap, type LandMap } from './land-map.js';
 import { MINE_LENGTH, MINE_MAX_GRADE, minePointAt, VOLCANO, waterHeight } from '../../../shared/src/world/ignis/ground.js';
 import { LEGACY_SINDR_ORIGIN as ORIGIN } from '../../../shared/src/world/ignis/coordinates.js';
 import { waterAt } from '../../../shared/src/world/ignis/market-slice.js';
@@ -100,6 +100,8 @@ export interface Zone {
   surfaceAt(x: number, y: number, z: number): Surface;
   /** Inhabited precincts streamed along the road network. */
   settlements: SettlementStream;
+  /** The nation's baked ground, for the map. */
+  land: LandMap;
   /** The point the shadows and the nearest lights follow, usually the hero. */
   follow(point: Vector3): void;
   groundStep(controller: { position: Vector3; place(x: number, y: number, z: number): void }): boolean;
@@ -181,7 +183,7 @@ export async function createZone(canvas: HTMLCanvasElement): Promise<Zone> {
   const s = sun.shadow.camera;
   const shadowSpan = low ? 25 : 32;
   s.left = -shadowSpan; s.right = shadowSpan; s.top = shadowSpan; s.bottom = -shadowSpan; s.near = 1; s.far = 260;
-  sun.shadow.radius = 3;
+  sun.shadow.radius = SHADOW_RADIUS;
   sun.shadow.bias = -0.0004;
   sun.shadow.normalBias = 0.04;
   scene.add(sun, sun.target);
@@ -381,11 +383,14 @@ export async function createZone(canvas: HTMLCanvasElement): Promise<Zone> {
   composer.addPass(new ShaderPass(SANITIZE_SHADER));
   const bloom = new UnrealBloomPass(new Vector2(640, 360), 0.55, 0.6, 1.05);
   composer.addPass(bloom);
-  if (debug) Object.assign(win.elements!, { post: { bloom }, terrainMat });
+  if (debug) Object.assign(win.elements!, { post: { bloom, composer }, terrainMat });
   composer.addPass(new ShaderPass(GRADE_SHADER));
   composer.addPass(new OutputPass());
   const aa = low ? new FXAAPass() : new SMAAPass();
   composer.addPass(aa);
+  const sharpen = new SharpenPass();
+  composer.addPass(sharpen);
+  if (debug) Object.assign((win.elements as { post: object }).post, { sharpen });
 
   const focus = new Vector3();
   let last = performance.now();
@@ -394,6 +399,7 @@ export async function createZone(canvas: HTMLCanvasElement): Promise<Zone> {
   return {
     scene, camera, renderer, clock, ready, posts: builder.posts, browse: builder.browse,
     settlements,
+    land: landMap,
     surfaceAt: (x, y, z) => waterworks.surfaceAt(x, y, z) ?? quarry.surfaceAt(x, y, z) ?? settlements.surfaceAt(x, y, z) ?? builder.treads.at(x, y, z) ?? 'ash_cinder_ground',
     sounds: {
       market: [...builder.browse, ...builder.posts.filter(post => post.kind === 'keeper')].map(spot => new Vector3(spot.x, spot.y, spot.z)),

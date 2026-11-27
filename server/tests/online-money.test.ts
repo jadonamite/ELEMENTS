@@ -23,6 +23,7 @@ import { closeZone, enterRoom, leaveRoom, openZone, resetPresence } from '../src
 import { ZoneWorld, type Identity } from '../src/net/world.js';
 import { ZoneEconomy, type EconEvent } from '../src/net/zone-economy.js';
 import { SINDR_STALLS } from '../../shared/src/net/index.js';
+import { outlawEnemyId } from '../../shared/src/index.js';
 
 const T0 = Date.now();
 
@@ -128,6 +129,10 @@ test('Online money: a player who falls drops what they carry where the room has 
       const pile = (ofType(out, 'loot_new')[0]!.body as { pile: { x: number; z: number; ownerId: string } }).pile;
       assert.ok(Math.hypot(pile.x - p.x, pile.z - p.z) < 0.01, 'at the room position');
       assert.equal(pile.ownerId, 'acct_a', 'a beast is nobody: the fallen keeps the first claim');
+      const own = ofType(out, 'death_drop');
+      assert.equal(own.length, 1, 'the fallen is told the drop is theirs');
+      assert.equal(own[0]!.to, 'A', 'told to them alone');
+      assert.equal((own[0]!.body as { pile: { id: string } }).pile.id, (pile as unknown as { id: string }).id);
     }
   }
   assert.ok(fell, 'the hound felled the player');
@@ -143,6 +148,10 @@ test('Online money: a robber carries what he took until someone kills him, then 
   join('B', { accountId: 'acct_b', role: 'Shaper', element: 'IGNIS' }, 130, 4);
   const out = econ.death('A', { id: 'robber_1', kind: 'robber' });
   assert.equal(ofType(out, 'loot_new').length, 0, 'what the robber holds is in his hands, not on the ground');
+  const own = ofType(out, 'death_drop');
+  assert.equal(own.length, 1, 'the fallen alone is told the robber holds their drop');
+  assert.equal(own[0]!.to, 'A');
+  assert.equal(outlawEnemyId((own[0]!.body as { pile: { ownerId: string } }).pile.ownerId), 'robber_1', 'the holder names the robber');
   const held = db.prepare(`SELECT id, owner_id AS ownerId FROM loot_piles WHERE owner_id LIKE 'outlaw:%'`).get() as { id: string; ownerId: string };
   assert.ok(held, 'the robber holds it');
   assert.equal(listLootPiles({ zone: world.zone }, db).length, 0, 'nobody is shown it');
@@ -153,6 +162,7 @@ test('Online money: a robber carries what he took until someone kills him, then 
   const back = freed.find(f => f.id === held.id)!;
   assert.equal(back.ownerId, 'acct_b', 'his killer has first claim');
   assert.ok(Math.abs(back.x - 140) < 0.01, 'it falls where he fell');
+  assert.equal(back.id, (own[0]!.body as { pile: { id: string } }).pile.id, 'the same pile the fallen was told of');
   econ.dispose();
 });
 

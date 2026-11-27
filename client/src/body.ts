@@ -45,7 +45,7 @@ const BODY_PATH: Record<Sex, string> = {
   female: '/assets/characters/creator/female.glb',
 };
 
-export type OutfitId = 'rags' | 'shaper_ignis' | 'shaper_aques' | 'shaper_aura' | 'hush_ignis' | 'hush_aques' | 'hush_aura' | 'hush_terra' | 'robber' | 'deserter' | 'warlord_ignis' | 'soldier';
+export type OutfitId = 'rags' | 'shaper_ignis' | 'shaper_aques' | 'shaper_aura' | 'hush_ignis' | 'hush_aques' | 'hush_aura' | 'hush_terra' | 'robber' | 'deserter' | 'warlord_ignis' | 'soldier' | 'master_ignis';
 
 interface Outfit {
   /** The outfit file per sex; a sex without one wears rags. */
@@ -91,6 +91,7 @@ const OUTFITS: Record<OutfitId, Outfit> = {
   deserter: { path: { male: '/assets/characters/people/deserter_male.glb' }, ...person() },
   warlord_ignis: { path: { female: '/assets/characters/people/warlord_ignis_female.glb' }, ...person() },
   soldier: { path: { male: '/assets/characters/people/soldier_male.glb' }, ...person() },
+  master_ignis: { path: { male: '/assets/characters/people/master_ignis_male.glb' }, ...person() },
 };
 const OUTFIT_FILES = new Set(Object.values(OUTFITS).flatMap(o => Object.values(o.path)));
 
@@ -100,7 +101,7 @@ export type BodyDetail = 'near' | 'far' | 'close';
 /** The file a kit loads for a body path: far bodies from far/, close-ups from hd/ (sharper textures; see packed-assets.mjs). */
 function detailFile(path: string, detail: BodyDetail): string {
   if (detail === 'far') return path.replace(/\/(creator|people)\//, '/$1/far/');
-  if (detail === 'close') return path.replace(/\/(creator|outfits)\//, '/$1/hd/').replace(/\/people\/(hush_)/, '/people/hd/$1');
+  if (detail === 'close') return path.replace(/\/(creator|outfits)\//, '/$1/hd/').replace(/\/people\/(hush_|master_)/, '/people/hd/$1');
   return path;
 }
 
@@ -218,6 +219,23 @@ function rebind(src: SkinnedMesh, rig: Skeleton, geometry = src.geometry): Skinn
   return mesh;
 }
 
+/** Anisotropic filtering on a body's maps; three caps it at what the GPU allows. Clones share these textures. */
+const BODY_ANISOTROPY = 8;
+const BODY_MAPS = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap'] as const;
+
+/** A body's maps stay sharp where its surface turns away from the camera (cheeks, arms, the sides of armour). */
+function filterSharply(scene: Object3D): void {
+  scene.traverse(node => {
+    const material = (node as Mesh).material as MeshStandardMaterial | MeshStandardMaterial[] | undefined;
+    for (const mat of material ? [material].flat() : []) {
+      for (const slot of BODY_MAPS) {
+        const tex = mat[slot];
+        if (tex && tex.anisotropy !== BODY_ANISOTROPY) { tex.anisotropy = BODY_ANISOTROPY; tex.needsUpdate = true; }
+      }
+    }
+  });
+}
+
 /** Loads the creator's bodies and hair once; fighters are cloned from these. */
 export class BodyKit {
   private readonly scenes = new Map<string, Promise<Object3D>>();
@@ -247,6 +265,7 @@ export class BodyKit {
       const file = detailFile(path, this.detail);
       pending = this.loaders.model(file).then(({ scene }) => {
         if (OUTFIT_FILES.has(path)) joinByMaterial(scene);
+        filterSharply(scene);
         return scene;
       });
       this.scenes.set(path, pending);

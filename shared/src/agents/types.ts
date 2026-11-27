@@ -83,6 +83,8 @@ export interface OutlawLimits {
   fleeHealthFraction: number;
   reachDistance: number;
   ambushCooldownSeconds?: number | undefined;
+  fleeCapSeconds?: number | undefined;
+  corpseSeconds?: number | undefined;
 }
 
 /**

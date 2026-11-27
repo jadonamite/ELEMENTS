@@ -13,7 +13,13 @@ export interface DeserterTuning {
   roadReachDistance: number;
   baseHealth: number;
   weapons: Array<'sword' | 'club'>;
+  ambushCooldownSeconds?: number | undefined;
+  fleeCapSeconds?: number | undefined;
+  corpseSeconds?: number | undefined;
+  campLocation?: { x: number; z: number } | undefined;
 }
+
+export const DESERTER_CAMP = { x: 200, z: 5 } as const;
 
 export const DESERTER_DEFAULTS: DeserterTuning = {
   bandSizeMin: 3,
@@ -22,12 +28,16 @@ export const DESERTER_DEFAULTS: DeserterTuning = {
   roadReachDistance: 30,
   baseHealth: 140,
   weapons: ['sword'],
+  ambushCooldownSeconds: 45,
+  fleeCapSeconds: 15,
+  corpseSeconds: 6,
+  campLocation: DESERTER_CAMP,
 };
 
 export function createDeserterBand(
   id: string,
   name: string,
-  campLocation = { x: 200, z: 5 },
+  campLocation: { x: number; z: number } = DESERTER_CAMP,
   tuning = DESERTER_DEFAULTS,
   memberCount?: number
 ): DeserterBandState {
