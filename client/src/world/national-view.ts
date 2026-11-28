@@ -5,6 +5,24 @@ import { tileGeometry } from './terrain-stream.js';
 import { createSmoke } from './effects.js';
 import { createSky, type Field } from './landscape.js';
 
+/**
+ * Draws a ground material a hair behind whatever is laid on it. The land follows the town's floors to the
+ * centimetre, so without this the two share one depth and flicker through each other. Each vertex moves away
+ * from the eye along its own line of sight by `bias` of its distance, which keeps it on the same pixel and works
+ * with either depth convention. Land takes the larger bias, roads the smaller, built floors none.
+ */
+export function groundLayer(material: MeshStandardMaterial, bias: number): MeshStandardMaterial {
+  const previous = material.onBeforeCompile, key = material.customProgramCacheKey.bind(material);
+  material.onBeforeCompile = (shader, renderer) => {
+    previous.call(material, shader, renderer);
+    shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+      mvPosition.xyz *= ${(1 + bias).toFixed(5)};
+      gl_Position = projectionMatrix * mvPosition;`);
+  };
+  material.customProgramCacheKey = () => `${key()}-ground-${bias}`;
+  return material;
+}
+
 /** Terrain uses its own light aerial perspective, shared across the near/far handover. */
 export function terrainAir(material: MeshStandardMaterial, fog: FogExp2): MeshStandardMaterial {
   const m = material.clone(), previous = material.onBeforeCompile;

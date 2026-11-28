@@ -133,9 +133,8 @@ function addCourses(material: MeshStandardMaterial, rows: number, courses: numbe
   material.customProgramCacheKey = () => `courses-${rows}-${courses}`;
 }
 
-/** Damp stone and shallow pools share the paving draw, with the scanned texture visible under the film. */
+/** Damp patches on the paving: darker and smoother stone under the same sky light as the rest of the street. */
 function addStreetWetness(material: MeshStandardMaterial): void {
-  material.envMapIntensity = 2.0;
   material.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vStreetPos;')
@@ -148,13 +147,9 @@ function addStreetWetness(material: MeshStandardMaterial): void {
         float streetWet = smoothstep(-0.15, 0.65, wetShape);
         diffuseColor.rgb *= mix(1.0, 0.62, streetWet);`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-        roughnessFactor = mix(max(roughnessFactor, 0.72), 0.075, streetWet);`)
-      .replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>
-        #if defined(RE_IndirectSpecular)
-          radiance *= mix(1.0, 1.8, streetWet);
-        #endif`);
+        roughnessFactor = mix(max(roughnessFactor, 0.72), 0.32, streetWet);`);
   };
-  material.customProgramCacheKey = () => 'street-wetness-1';
+  material.customProgramCacheKey = () => 'street-wetness-2';
 }
 
 export class SurfaceLibrary {

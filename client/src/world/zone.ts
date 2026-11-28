@@ -56,7 +56,7 @@ import { SettlementStream } from './settlements.js';
 import { NationalQuarryStream } from './national-quarry.js';
 import { NationalWaterworksStream } from './national-waterworks.js';
 import { nationalRoadChunks, nationalRoadMesh } from './national-roads.js';
-import { mineRoadMesh, nationalView, terrainAir } from './national-view.js';
+import { groundLayer, mineRoadMesh, nationalView, terrainAir } from './national-view.js';
 import { farSettlements } from './far-settlements.js';
 import { createLandMap, type LandMap } from './land-map.js';
 import { MINE_LENGTH, MINE_MAX_GRADE, minePointAt, VOLCANO, waterHeight } from '../../../shared/src/world/ignis/ground.js';
@@ -66,6 +66,7 @@ import { LOOKS, SurfaceLibrary, worldUv, type Surface } from './materials.js';
 import { buildSindr, sindrGround, SPAWN } from './sindr.js';
 import { createPlants } from './trees.js';
 import { addTownPhysics } from './town-physics.js';
+import { installSpecularAA } from '../env/specular-aa.js';
 import { installHaze } from './haze.js';
 import { inTurn, warm } from './warmup.js';
 import { buildGorge } from './gorge.js';
@@ -138,6 +139,7 @@ export async function createZone(canvas: HTMLCanvasElement): Promise<Zone> {
   const debug = params.has('debug');
   const clock = new WorldClock(params);
   installHaze();
+  installSpecularAA();
   // One camera sees from the hero's feet to the far coast, so depth is reversed and stored as a float: precision then
   // holds at 0.1 m and at 20 km alike. Without EXT_clip_control three keeps the standard buffer, whose precision is set
   // by the near plane, not the far one, so the same 26 km camera still works, coarser at the horizon.
@@ -228,7 +230,7 @@ export async function createZone(canvas: HTMLCanvasElement): Promise<Zone> {
   const built = sindrGround([...townAreas, ...(terraceTest ? terraceTestAreas() : []), ...styleAreas], legacyEast);
   const ground = (x: number, z: number): number => surfaceAt(x, z, built);
   const landMap = createLandMap();
-  const terrainMat = terrainAir(slopeBlend(lib.get('ash_cinder_ground'), lib.get('basalt_rock_face'), landMap), fog);
+  const terrainMat = groundLayer(terrainAir(slopeBlend(lib.get('ash_cinder_ground'), lib.get('basalt_rock_face'), landMap), fog), 0.002);
   const stream = new TerrainStream(world, ground, scene, terrainMat, low);
   stream.initialize(SPAWN.x, SPAWN.z);
   stream.startWorker({
@@ -238,7 +240,7 @@ export async function createZone(canvas: HTMLCanvasElement): Promise<Zone> {
   const national = nationalView(ground, terrainMat, low, fog);
   scene.add(national.group);
   const residentCells = [stream.near.cells, stream.mid.cells];
-  const roadMaterial = terrainAir(lib.get('packed_dirt_road'), fog);
+  const roadMaterial = groundLayer(terrainAir(lib.get('packed_dirt_road'), fog), 0.001);
   // Road ribbons carry no vertex colours; reading the missing attribute draws them black.
   roadMaterial.vertexColors = false;
   scene.add(mineRoadMesh(roadMaterial));
