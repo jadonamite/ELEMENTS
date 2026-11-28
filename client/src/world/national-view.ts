@@ -23,7 +23,7 @@ export function groundLayer(material: MeshStandardMaterial, bias: number): MeshS
   return material;
 }
 
-/** Terrain uses its own light aerial perspective, shared across the near/far handover. */
+/** Terrain's aerial perspective, computed per pixel so the large far triangles stay right; same law and density as the haze on everything else. */
 export function terrainAir(material: MeshStandardMaterial, fog: FogExp2): MeshStandardMaterial {
   const m = material.clone(), previous = material.onBeforeCompile;
   m.fog = false;
@@ -36,9 +36,11 @@ export function terrainAir(material: MeshStandardMaterial, fog: FogExp2): MeshSt
   m.onBeforeCompile = (shader, renderer) => {
     previous.call(material, shader, renderer);
     shader.uniforms.terrainFog = { value: fog.color };
+    // Same density as every other material's haze, read live so the clock's dusk and night changes reach the land too.
+    shader.uniforms.terrainFogDensity = { get value() { return fog.density; } };
     // Distance is taken per pixel: a distance interpolated across a very large triangle (the sea) is wrong everywhere.
-    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 terrainFog;')
-      .replace('#include <fog_fragment>', 'gl_FragColor.rgb = mix(gl_FragColor.rgb, terrainFog, 1.0 - exp(-length(vViewPosition) * 0.000045));');
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 terrainFog;\nuniform float terrainFogDensity;')
+      .replace('#include <fog_fragment>', 'gl_FragColor.rgb = mix(gl_FragColor.rgb, terrainFog, 1.0 - exp(-length(vViewPosition) * terrainFogDensity));');
   };
   m.customProgramCacheKey = () => `${material.customProgramCacheKey()}-national-air`;
   return m;

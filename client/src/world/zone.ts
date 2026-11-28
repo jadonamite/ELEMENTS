@@ -154,7 +154,7 @@ export async function createZone(canvas: HTMLCanvasElement): Promise<Zone> {
   win.elements = { ...(win.elements ?? {}), renderer };
 
   const scene = new Scene();
-  const fog = new FogExp2(0x2e2a32, 0.0042);
+  const fog = new FogExp2(0x2e2a32, 0.000045);
   scene.fog = fog;
   const camera = new PerspectiveCamera(balance.camera.fov, 1, balance.camera.near, 26000);
 
@@ -207,8 +207,8 @@ export async function createZone(canvas: HTMLCanvasElement): Promise<Zone> {
     // Less sky fill as the sun lowers, so its long shadows read; the night's fill comes back with the moon.
     hemi.intensity = 0.52 - 0.20 * dusk + 0.88 * night;
     fog.color.copy(look.dayFog).lerp(look.duskFog, dusk).lerp(look.nightFog, night);
-    // Haze down the streets: about a fifth gone at 50 m by day, warmer and a little thicker into the evening smoke.
-    fog.density = 0.0055 + 0.0015 * dusk + 0.0015 * night;
+    // One haze for land, town and forest alike: about 1% at 300 m and 20% at 5 km by day, thicker into the evening smoke.
+    fog.density = 0.000045 * (1 + 0.27 * dusk + 0.27 * night);
     scene.environmentIntensity = 0.52 - 0.14 * dusk + 0.10 * night;
     renderer.toneMappingExposure = 1.08 + 0.52 * night;
   };
